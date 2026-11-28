@@ -2,6 +2,8 @@
 
 Version-controlled, sanitized automation for running the 4-agent FairWork swarm (`PM-y`, `SWE-y`, `Approver-y`, `Tester-y`) on an **Apple M4 Pro Mac Mini (48 GB RAM)** using **Claude Code + Ollama 0.40.16 (`qwen3-coder:30b`)**, with manual PR review and merge oversight from a MacBook Air.
 
+**Zero macOS system changes:** Everything runs strictly in user space—no `~/Library/LaunchAgents`, no `launchctl`, and no root/system modifications. Starting the swarm handles starting local Ollama with tuned M4 Pro settings automatically.
+
 ## Architecture & Guardrails
 
 | Agent | Responsibility | Pre-flight Shell Gate |
@@ -17,7 +19,9 @@ Version-controlled, sanitized automation for running the 4-agent FairWork swarm 
 - **Local inference only:** `ANTHROPIC_BASE_URL` points to `http://127.0.0.1:11434` and `ANTHROPIC_API_KEY` is explicitly unset so Claude Code never bills external Anthropic APIs.
 - **No secrets in git:** Local machine paths and overrides live in `~/.config/fairwork-agents/config.env` (created from `env.example`).
 
-## M4 Pro 48 GB Ollama Tuning (`com.fairwork.ollama.plist.template`)
+## M4 Pro 48 GB Ollama Tuning (`start-ollama.sh` / `env.example`)
+
+Applied automatically whenever `start-swarm.sh` or `start-ollama.sh` starts `ollama serve`:
 
 | Setting | Value | Rationale |
 | --- | --- | --- |
@@ -29,29 +33,30 @@ Version-controlled, sanitized automation for running the 4-agent FairWork swarm 
 | `OLLAMA_MAX_LOADED_MODELS` | `1` | Prevents loading a second 20 GB model and swapping. |
 | `OLLAMA_KEEP_ALIVE` | `30m` | Keeps `qwen3-coder:30b` resident between ticks to avoid cold-load pauses. |
 
-## Mac Mini Installation
+## Quick Start on the Mac Mini
 
 ```bash
-# 1. Pull latest main on the Mac Mini
-git pull origin main
-
-# 2. Preview what install.sh will configure (no system changes)
-./ops/agents/install.sh --dry-run
-
-# 3. Install tuned Ollama LaunchAgent + local config (~/.config/fairwork-agents/config.env)
+# 1. One-time user-space setup (creates ~/.config/fairwork-agents/config.env & state dirs)
 ./ops/agents/install.sh
 
-# 4. (Optional) Also install the background swarm LaunchAgent
-./ops/agents/install.sh --with-swarm-agent
+# 2. Trigger the swarm (auto-starts tuned Ollama + pulls model if missing + launches tmux session)
+./ops/agents/scripts/start-swarm.sh
+
+# 3. Watch live output (detach anytime with Ctrl+B then D)
+tmux attach -t fairwork-swarm
+
+# 4. Stop the swarm (add --all to also stop script-managed Ollama)
+./ops/agents/scripts/stop-swarm.sh
 ```
 
-Edit `~/.config/fairwork-agents/config.env` if your repo checkout path differs from `~/fairwork`.
-
-## Day-to-Day Commands
+Other handy commands:
 
 ```bash
-# Check Ollama, model readiness, gh auth, WIP counts, and recent logs
-./ops/agents/scripts/healthcheck.sh
+# Run in foreground without tmux
+./ops/agents/scripts/start-swarm.sh --foreground
+
+# Restart script-managed Ollama with updated tuning env vars
+./ops/agents/scripts/start-ollama.sh --restart
 
 # Run a single agent tick manually
 ./ops/agents/scripts/run-agent.sh pm-y
@@ -59,19 +64,20 @@ Edit `~/.config/fairwork-agents/config.env` if your repo checkout path differs f
 ./ops/agents/scripts/run-agent.sh approver-y
 ./ops/agents/scripts/run-agent.sh tester-y
 
-# Run the foreground swarm loop (e.g. inside tmux)
-./ops/agents/scripts/swarm-loop.sh
+# Check Ollama, model readiness, gh auth, WIP counts, and recent logs
+./ops/agents/scripts/healthcheck.sh
 ```
 
 ## Remote Oversight from MacBook Air
 
 ```bash
-# Review PRs approved by Approver-y
-gh pr list -R sweetestsj/fairwork --label ready-to-merge
+# Start or stop the swarm over SSH
+ssh <mac-mini-host> '~/fairwork/ops/agents/scripts/start-swarm.sh'
+ssh <mac-mini-host> '~/fairwork/ops/agents/scripts/stop-swarm.sh'
 
-# Check Mac Mini health over SSH
+# Check health over SSH
 ssh <mac-mini-host> '~/fairwork/ops/agents/scripts/healthcheck.sh'
 
-# Tail swarm logs over SSH
-ssh <mac-mini-host> 'tail -n 100 -f ~/.local/state/fairwork-agents/logs/swarm.stdout.log'
+# Review PRs approved by Approver-y
+gh pr list -R sweetestsj/fairwork --label ready-to-merge
 ```
