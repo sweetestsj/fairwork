@@ -81,11 +81,9 @@ case "${AGENT}" in
       log_msg "INFO" "pm-y: WIP cap reached (${active_wip}/${MAX_IN_FLIGHT}); skipping LLM"
       exit 0
     fi
-    context="Repository: ${FAIRWORK_GH_REPO}
-Active WIP: ${active_wip}/${MAX_IN_FLIGHT}
-Worktree root: ${FAIRWORK_WORKTREE_DIR}"
+    task_prompt="Active WIP is ${active_wip}/${MAX_IN_FLIGHT} in ${FAIRWORK_GH_REPO}. Read ROADMAP.md and PRODUCT.md, check open/recent issues and PRs, and create AT MOST ONE non-overlapping status:ready vertical slice issue (<=4 files, <=250 LOC). Stop immediately once created."
     log_msg "INFO" "pm-y: starting tick (WIP ${active_wip}/${MAX_IN_FLIGHT}) -> ${LOG_FILE}"
-    invoke_claude_ollama "${PROMPT_FILE}" "${context}" "${FAIRWORK_REPO_DIR}" > "${LOG_FILE}" 2>&1
+    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Read,Grep" > "${LOG_FILE}" 2>&1
     ;;
 
   swe-y)
@@ -98,13 +96,9 @@ Worktree root: ${FAIRWORK_WORKTREE_DIR}"
       exit 0
     fi
 
-    context="Repository: ${FAIRWORK_GH_REPO}
-Open PRs: ${open_prs}/${MAX_IN_FLIGHT}
-PRs needing changes: ${changes_req}
-Ready issues: ${ready_issues}
-Isolated worktree directory to use: ${FAIRWORK_WORKTREE_DIR}"
+    task_prompt="Repository: ${FAIRWORK_GH_REPO}. Open PRs: ${open_prs}/${MAX_IN_FLIGHT}, PRs with changes-requested: ${changes_req}, status:ready issues: ${ready_issues}. Use isolated worktree under ${FAIRWORK_WORKTREE_DIR}. Handle Priority 1 (changes-requested PR) or Priority 2 (one non-overlapping status:ready issue), run required tests, push, open/update PR, and stop immediately."
     log_msg "INFO" "swe-y: starting tick (changes_req=${changes_req}, ready=${ready_issues}, open_prs=${open_prs}/${MAX_IN_FLIGHT}) -> ${LOG_FILE}"
-    invoke_claude_ollama "${PROMPT_FILE}" "${context}" "${FAIRWORK_REPO_DIR}" > "${LOG_FILE}" 2>&1
+    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Edit,Write,Read,Grep" > "${LOG_FILE}" 2>&1
     ;;
 
   approver-y)
@@ -114,12 +108,9 @@ Isolated worktree directory to use: ${FAIRWORK_WORKTREE_DIR}"
       exit 0
     fi
 
-    context="Repository: ${FAIRWORK_GH_REPO}
-Open PRs awaiting review: ${pending_reviews}
-Worktree directory for PR checkout verification: ${FAIRWORK_WORKTREE_DIR}
-REMINDER: NEVER run gh pr merge. Only label ready-to-merge or changes-requested."
+    task_prompt="Repository: ${FAIRWORK_GH_REPO}. There are ${pending_reviews} open PR(s) awaiting review. Review the oldest PR lacking ready-to-merge and changes-requested using a worktree under ${FAIRWORK_WORKTREE_DIR}, run tests, post feedback, and apply ready-to-merge or changes-requested. NEVER run gh pr merge. Stop immediately."
     log_msg "INFO" "approver-y: reviewing ${pending_reviews} pending PR(s) -> ${LOG_FILE}"
-    invoke_claude_ollama "${PROMPT_FILE}" "${context}" "${FAIRWORK_REPO_DIR}" > "${LOG_FILE}" 2>&1
+    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Read,Grep" > "${LOG_FILE}" 2>&1
     ;;
 
   tester-y)
@@ -131,12 +122,11 @@ REMINDER: NEVER run gh pr merge. Only label ready-to-merge or changes-requested.
 
     active_wip="$(count_active_wip)"
     log_msg "WARN" "tester-y: origin/main checks FAILED (${TEST_LOG}); invoking LLM for deduplicated triage -> ${LOG_FILE}"
-    context="Repository: ${FAIRWORK_GH_REPO}
-Active WIP: ${active_wip}/${MAX_IN_FLIGHT}
-Failure log file: ${TEST_LOG}
-Last 60 lines of failure output:
-$(tail -n 60 "${TEST_LOG}")"
-    invoke_claude_ollama "${PROMPT_FILE}" "${context}" "${FAIRWORK_REPO_DIR}" > "${LOG_FILE}" 2>&1
+    task_prompt="Deterministic checks on origin/main failed in ${FAIRWORK_GH_REPO} (WIP ${active_wip}/${MAX_IN_FLIGHT}). Inspect failure log ${TEST_LOG}, check open bug issues to avoid duplicates, and file AT MOST ONE reproducible bug issue (or comment on an existing matching bug). Stop immediately.
+
+Last 40 lines of failure output:
+$(tail -n 40 "${TEST_LOG}")"
+    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Read,Grep" > "${LOG_FILE}" 2>&1
     ;;
 esac
 
