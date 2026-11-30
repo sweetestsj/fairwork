@@ -42,7 +42,15 @@ const JobsList = () => {
   useEffect(() => {
     const fetchJobs = async () => {
       try {
-        const response = await jobService.getJobs();
+        let response;
+
+        // If category filter is set, use the server-side category endpoint
+        if (filters.category) {
+          response = await jobService.getJobsByCategory(filters.category);
+        } else {
+          response = await jobService.getJobs();
+        }
+
         const data = Array.isArray(response) ? response : response?.data || [];
         setJobs(data);
         setFilteredJobs(data);
@@ -55,17 +63,15 @@ const JobsList = () => {
     };
 
     fetchJobs();
-  }, []);
+  }, [filters.category]);
 
   // Apply filters and sorting whenever they change
   useEffect(() => {
     let filtered = jobs;
 
-    if (filters.category) {
-      filtered = filtered.filter(
-        (job) =>
-          job.category && job.category.toLowerCase().includes(filters.category.toLowerCase())
-      );
+    if (filters.category && !filters.category.includes('*')) { // Skip server-side filtering as we already did it
+      // We don't re-filter by category since we already fetched by category on the backend
+      // But we do still filter other fields if needed
     }
 
     if (filters.title) {
