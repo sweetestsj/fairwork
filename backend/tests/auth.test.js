@@ -130,11 +130,27 @@ jest.mock('../config/database', () => {
   };
 });
 
+const http = require('http');
 const request = require('supertest');
 const app = require('../server');
 const db = require('../config/database');
 
 describe('Authentication Endpoints', () => {
+  let server;
+
+  beforeAll((done) => {
+    server = http.createServer(app);
+    server.keepAliveTimeout = 0;
+    server.listen(0, '127.0.0.1', done);
+  });
+
+  afterAll((done) => {
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
+    server.close(done);
+  });
+
   beforeEach(() => {
     db.__resetMockStore();
   });
@@ -148,7 +164,7 @@ describe('Authentication Endpoints', () => {
         role: 'homeowner'
       };
 
-      const response = await request(app)
+      const response = await request(server)
         .post('/auth/register')
         .send(userData)
         .expect(201);
@@ -178,13 +194,13 @@ describe('Authentication Endpoints', () => {
       };
 
       // Register first user
-      await request(app)
+      await request(server)
         .post('/auth/register')
         .send(userData)
         .expect(201);
 
       // Try to register with same email
-      const response = await request(app)
+      const response = await request(server)
         .post('/auth/register')
         .send(userData)
         .expect(409);
@@ -200,7 +216,7 @@ describe('Authentication Endpoints', () => {
         role: 'invalid-role'
       };
 
-      const response = await request(app)
+      const response = await request(server)
         .post('/auth/register')
         .send(invalidUserData)
         .expect(400);
@@ -219,7 +235,7 @@ describe('Authentication Endpoints', () => {
       };
 
       // Register a user first
-      await request(app)
+      await request(server)
         .post('/auth/register')
         .send(registerData)
         .expect(201);
@@ -229,7 +245,7 @@ describe('Authentication Endpoints', () => {
         password: registerData.password
       };
 
-      const response = await request(app)
+      const response = await request(server)
         .post('/auth/login')
         .send(loginData)
         .expect(200);
@@ -253,7 +269,7 @@ describe('Authentication Endpoints', () => {
         password: 'wrongpassword'
       };
 
-      const response = await request(app)
+      const response = await request(server)
         .post('/auth/login')
         .send(loginData)
         .expect(401);
@@ -267,7 +283,7 @@ describe('Authentication Endpoints', () => {
         password: ''
       };
 
-      const response = await request(app)
+      const response = await request(server)
         .post('/auth/login')
         .send(loginData)
         .expect(400);
@@ -278,7 +294,7 @@ describe('Authentication Endpoints', () => {
 
   describe('POST /auth/logout', () => {
     it('should handle logout successfully', async () => {
-      const response = await request(app)
+      const response = await request(server)
         .post('/auth/logout')
         .expect(200);
 
@@ -288,7 +304,7 @@ describe('Authentication Endpoints', () => {
 
   describe('GET /api/auth/profile', () => {
     it('should require authentication token', async () => {
-      const response = await request(app)
+      const response = await request(server)
         .get('/api/auth/profile')
         .expect(401);
 
@@ -296,7 +312,7 @@ describe('Authentication Endpoints', () => {
     });
 
     it('should reject invalid authentication token', async () => {
-      const response = await request(app)
+      const response = await request(server)
         .get('/api/auth/profile')
         .set('Authorization', 'Bearer invalid-token')
         .expect(403);
@@ -305,7 +321,7 @@ describe('Authentication Endpoints', () => {
     });
 
     it('should load fresh user profile from database via canonical and legacy routes', async () => {
-      const registerResponse = await request(app)
+      const registerResponse = await request(server)
         .post('/api/auth/register')
         .send({
           name: 'Denton Homeowner',
@@ -319,13 +335,13 @@ describe('Authentication Endpoints', () => {
       const userId = registerResponse.body.user.id;
 
       // Update profile in DB, then verify GET with the original token returns fresh DB state
-      await request(app)
+      await request(server)
         .put('/api/auth/profile')
         .set('Authorization', `Bearer ${originalToken}`)
         .send({ name: 'Updated Homeowner' })
         .expect(200);
 
-      const profileResponse = await request(app)
+      const profileResponse = await request(server)
         .get('/api/auth/profile')
         .set('Authorization', `Bearer ${originalToken}`)
         .expect(200);
@@ -340,7 +356,7 @@ describe('Authentication Endpoints', () => {
       expect(profileResponse.body.user).not.toHaveProperty('password_hash');
 
       // Legacy /auth/profile alias should also resolve cleanly without double nesting
-      const legacyResponse = await request(app)
+      const legacyResponse = await request(server)
         .get('/auth/profile')
         .set('Authorization', `Bearer ${originalToken}`)
         .expect(200);
@@ -354,7 +370,7 @@ describe('Authentication Endpoints', () => {
 
   describe('PUT /api/auth/profile', () => {
     it('should require authentication token', async () => {
-      const response = await request(app)
+      const response = await request(server)
         .put('/api/auth/profile')
         .send({ name: 'No Auth' })
         .expect(401);
@@ -363,7 +379,7 @@ describe('Authentication Endpoints', () => {
     });
 
     it('should update user name and email and return refreshed JWT with name', async () => {
-      const registerResponse = await request(app)
+      const registerResponse = await request(server)
         .post('/api/auth/register')
         .send({
           name: 'Original Name',
@@ -375,7 +391,7 @@ describe('Authentication Endpoints', () => {
 
       const token = registerResponse.body.token;
 
-      const updateResponse = await request(app)
+      const updateResponse = await request(server)
         .put('/api/auth/profile')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -403,7 +419,7 @@ describe('Authentication Endpoints', () => {
     });
 
     it('should return 400 when neither name nor email is provided', async () => {
-      const registerResponse = await request(app)
+      const registerResponse = await request(server)
         .post('/api/auth/register')
         .send({
           name: 'Test User',
@@ -413,7 +429,7 @@ describe('Authentication Endpoints', () => {
         })
         .expect(201);
 
-      const response = await request(app)
+      const response = await request(server)
         .put('/api/auth/profile')
         .set('Authorization', `Bearer ${registerResponse.body.token}`)
         .send({})
@@ -426,7 +442,7 @@ describe('Authentication Endpoints', () => {
     });
 
     it('should return 400 for invalid email format', async () => {
-      const registerResponse = await request(app)
+      const registerResponse = await request(server)
         .post('/api/auth/register')
         .send({
           name: 'Test User',
@@ -436,7 +452,7 @@ describe('Authentication Endpoints', () => {
         })
         .expect(201);
 
-      const response = await request(app)
+      const response = await request(server)
         .put('/api/auth/profile')
         .set('Authorization', `Bearer ${registerResponse.body.token}`)
         .send({ email: 'not-an-email' })
@@ -446,7 +462,7 @@ describe('Authentication Endpoints', () => {
     });
 
     it('should return 409 when updating to an email already used by another account', async () => {
-      await request(app)
+      await request(server)
         .post('/api/auth/register')
         .send({
           name: 'First User',
@@ -456,7 +472,7 @@ describe('Authentication Endpoints', () => {
         })
         .expect(201);
 
-      const secondUser = await request(app)
+      const secondUser = await request(server)
         .post('/api/auth/register')
         .send({
           name: 'Second User',
@@ -466,7 +482,7 @@ describe('Authentication Endpoints', () => {
         })
         .expect(201);
 
-      const response = await request(app)
+      const response = await request(server)
         .put('/api/auth/profile')
         .set('Authorization', `Bearer ${secondUser.body.token}`)
         .send({ email: 'first@example.com' })

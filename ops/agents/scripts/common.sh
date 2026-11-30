@@ -7,6 +7,9 @@ set -euo pipefail
 OPS_AGENTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFAULT_REPO_DIR="$(cd "${OPS_AGENTS_DIR}/../.." && pwd)"
 
+# Ensure Homebrew & common user tool bins are on PATH (important inside non-login tmux shells)
+export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${PATH}"
+
 # Load user config if present, then apply sanitized defaults
 FAIRWORK_AGENT_CONFIG="${FAIRWORK_AGENT_CONFIG:-${HOME}/.config/fairwork-agents/config.env}"
 if [ -f "${FAIRWORK_AGENT_CONFIG}" ]; then
@@ -25,11 +28,13 @@ OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
 OLLAMA_BASE_URL="${OLLAMA_BASE_URL:-http://${OLLAMA_HOST}}"
 OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3-coder:30b}"
 ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN:-ollama}"
+USE_OLLAMA_LAUNCH="${USE_OLLAMA_LAUNCH:-1}"
+CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-65536}"
 
 OLLAMA_FLASH_ATTENTION="${OLLAMA_FLASH_ATTENTION:-1}"
 OLLAMA_KV_CACHE_TYPE="${OLLAMA_KV_CACHE_TYPE:-q8_0}"
-OLLAMA_CONTEXT_LENGTH="${OLLAMA_CONTEXT_LENGTH:-32768}"
-OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-2}"
+OLLAMA_CONTEXT_LENGTH="${OLLAMA_CONTEXT_LENGTH:-65536}"
+OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-1}"
 OLLAMA_MAX_LOADED_MODELS="${OLLAMA_MAX_LOADED_MODELS:-1}"
 OLLAMA_KEEP_ALIVE="${OLLAMA_KEEP_ALIVE:-30m}"
 OLLAMA_LOAD_TIMEOUT="${OLLAMA_LOAD_TIMEOUT:-5m}"
@@ -38,6 +43,7 @@ MAX_IN_FLIGHT="${MAX_IN_FLIGHT:-2}"
 AGENT_MAX_TURNS="${AGENT_MAX_TURNS:-30}"
 AGENT_TIMEOUT_SECONDS="${AGENT_TIMEOUT_SECONDS:-900}"
 CLAUDE_EXTRA_ARGS="${CLAUDE_EXTRA_ARGS:---dangerously-skip-permissions}"
+CLAUDE_DISALLOWED_TOOLS="${CLAUDE_DISALLOWED_TOOLS:-Agent,Task,TodoWrite,Glob,ReportFindings,ScheduleWakeup,Skill,Workflow}"
 SWARM_CYCLE_INTERVAL_SECONDS="${SWARM_CYCLE_INTERVAL_SECONDS:-180}"
 SWARM_AGENT_STAGGER_SECONDS="${SWARM_AGENT_STAGGER_SECONDS:-10}"
 SWARM_TMUX_SESSION="${SWARM_TMUX_SESSION:-fairwork-swarm}"
@@ -127,77 +133,92 @@ count_prs_changes_requested() {
   gh pr list -R "${FAIRWORK_GH_REPO}" --state open --label "changes-requested" --limit 50 --json number --jq 'length'
 }
 
-# Run a command with a wall-clock timeout (uses timeout/gtimeout when available, falls back to POSIX watchdog)
+# Run a command with a wall-clock timeout and process-group cleanup (prevents hung locks on macOS)
 run_with_timeout() {
   local seconds="$1"
   shift
 
   if command -v timeout >/dev/null 2>&1; then
-    timeout "${seconds}" "$@"
+    timeout --kill-after=10 "${seconds}" "$@"
     return $?
   fi
 
   if command -v gtimeout >/dev/null 2>&1; then
-    gtimeout "${seconds}" "$@"
+    gtimeout --kill-after=10 "${seconds}" "$@"
     return $?
   fi
 
-  "$@" &
-  local cmd_pid=$!
-  (
-    sleep "${seconds}"
-    if kill -0 "${cmd_pid}" 2>/dev/null; then
-      kill -TERM "${cmd_pid}" 2>/dev/null || true
-      sleep 5
-      kill -KILL "${cmd_pid}" 2>/dev/null || true
-    fi
-  ) &
-  local watchdog_pid=$!
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import os, signal, subprocess, sys
+timeout = float(sys.argv[1])
+cmd = sys.argv[2:]
+proc = subprocess.Popen(cmd, start_new_session=True)
+try:
+    sys.exit(proc.wait(timeout=timeout))
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    sys.stderr.write(f"[timeout] Command exceeded {int(timeout)}s and process group was terminated.\n")
+    sys.exit(124)
+' "${seconds}" "$@"
+    return $?
+  fi
 
-  local status=0
-  wait "${cmd_pid}" || status=$?
-  kill "${watchdog_pid}" 2>/dev/null || true
-  wait "${watchdog_pid}" 2>/dev/null || true
-  return "${status}"
+  "$@"
 }
 
-# Invoke Claude Code strictly against local Ollama (never hits paid Anthropic API)
+# Invoke Claude Code strictly against local Ollama via `ollama launch claude` (avoids unrecognized_model / autocompact thrashing)
 invoke_claude_ollama() {
   local prompt_file="$1"
-  local extra_context="${2:-}"
+  local task_prompt="$2"
   local workdir="${3:-${FAIRWORK_REPO_DIR}}"
+  local allowed_tools="${4:-Bash,Read,Grep}"
 
   require_cmd claude
 
-  local prompt_text
-  prompt_text="$(cat "${prompt_file}")"
-  if [ -n "${extra_context}" ]; then
-    prompt_text="${prompt_text}
+  local system_prompt
+  system_prompt="$(cat "${prompt_file}")"
 
----
-## Runtime Context
-${extra_context}"
-  fi
-
-  # Split optional CLAUDE_EXTRA_ARGS safely for Bash 3.2
   local extra_args=()
   if [ -n "${CLAUDE_EXTRA_ARGS}" ]; then
     # shellcheck disable=SC2206
     extra_args=(${CLAUDE_EXTRA_ARGS})
   fi
 
+  local claude_flags=(
+    -p "${task_prompt}"
+    --append-system-prompt "${system_prompt}"
+    --allowedTools "${allowed_tools}"
+    --disallowedTools "${CLAUDE_DISALLOWED_TOOLS}"
+    --max-turns "${AGENT_MAX_TURNS}"
+    "${extra_args[@]}"
+  )
+
   (
     cd "${workdir}"
     unset ANTHROPIC_API_KEY
     export ANTHROPIC_BASE_URL="${OLLAMA_BASE_URL}"
     export ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN}"
+    export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS}"
     export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 
-    run_with_timeout "${AGENT_TIMEOUT_SECONDS}" \
-      claude -p "${prompt_text}" \
-        --model "${OLLAMA_MODEL}" \
-        --max-turns "${AGENT_MAX_TURNS}" \
-        "${extra_args[@]}"
+    if [ "${USE_OLLAMA_LAUNCH}" = "1" ] && command -v ollama >/dev/null 2>&1; then
+      run_with_timeout "${AGENT_TIMEOUT_SECONDS}" \
+        ollama launch claude --model "${OLLAMA_MODEL}" -- "${claude_flags[@]}"
+    else
+      run_with_timeout "${AGENT_TIMEOUT_SECONDS}" \
+        claude --model "${OLLAMA_MODEL}" "${claude_flags[@]}"
+    fi
   )
 }
 
