@@ -36,6 +36,10 @@ const profileRoutes = require('./routes/profile');
 app.use('/api/auth/profile', profileRoutes);
 app.use('/auth/profile', profileRoutes);
 
+// Pro profile routes
+const prosRoutes = require('./routes/pros');
+app.use('/api/pros', prosRoutes);
+
 // Authentication routes (canonical + legacy alias)
 const authRoutes = require('./routes/auth');
 app.use('/api/auth', authRoutes);
