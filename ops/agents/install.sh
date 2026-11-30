@@ -99,6 +99,8 @@ fi
 chmod +x \
   "${OPS_AGENTS_DIR}/install.sh" \
   "${OPS_AGENTS_DIR}/scripts/common.sh" \
+  "${OPS_AGENTS_DIR}/scripts/next-slice.py" \
+  "${OPS_AGENTS_DIR}/scripts/verify-diff.py" \
   "${OPS_AGENTS_DIR}/scripts/start-ollama.sh" \
   "${OPS_AGENTS_DIR}/scripts/start-swarm.sh" \
   "${OPS_AGENTS_DIR}/scripts/stop-swarm.sh" \

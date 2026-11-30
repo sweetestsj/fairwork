@@ -6,12 +6,14 @@ Version-controlled, sanitized automation for running the 4-agent FairWork swarm 
 
 ## Architecture & Guardrails
 
-| Agent | Responsibility | Pre-flight Shell Gate |
+Deterministic shell/Python scripts handle **all** GitHub & Git orchestration (`next-slice.py`, `verify-diff.py`, worktrees, `git commit/push`, `gh issue create`, `gh pr create`, label transitions, and orphan `in-progress` recovery). The local LLM (`qwen3-coder:30b`) focuses strictly on code editing, tests, and read-only review—preventing duplicate issues, hallucinated paths, and stranded branches.
+
+| Agent | Deterministic Harness Responsibility | LLM (`qwen3-coder:30b`) Responsibility |
 | --- | --- | --- |
-| **PM-y** | Plans next non-overlapping vertical slice (`<= 4` files / `<= 250` LOC) from `ROADMAP.md` & `PRODUCT.md`, deduplicates issues, applies `status:ready`. | Skips LLM if open PRs + `status:ready` + `in-progress` issues >= `MAX_IN_FLIGHT` (`2`). |
-| **SWE-y** | Addresses `changes-requested` PRs first; otherwise claims one non-overlapping `status:ready` issue in an isolated git worktree (`feat/<issue>-work`), runs backend + frontend tests, opens PR. | Skips LLM if there are no `changes-requested` PRs and no actionable `status:ready` issues under the WIP cap. |
-| **Approver-y** | Reviews open PRs lacking `ready-to-merge` / `changes-requested`, verifies diff size & test suite, labels `ready-to-merge` or `changes-requested`. **Never merges PRs.** | Skips LLM if no open PR needs review. |
-| **Tester-y** | Runs deterministic backend Jest + frontend typecheck/Vitest/build checks on `main`; invokes LLM only on failure to file a single deduplicated `bug` issue. | Deterministic shell test run executes first; zero LLM tokens spent when `main` is green. |
+| **PM-y** | Enforces `MAX_IN_FLIGHT=2`, picks next non-overlapping eligible slice from `ROADMAP.md` (`next-slice.py`), runs `gh issue create` **at most once**. | Read-only (`Read,Grep`) inspection to draft concise acceptance criteria bullets. |
+| **SWE-y** | Recovers orphaned `in-progress` issues, creates isolated worktree, runs `verify-diff.py` + `backend`/`frontend` tests (with 1 automatic repair pass), then runs `git commit`, `git push`, and `gh pr create`. | Edits target files & tests inside the worktree only (never runs `git push` or `gh`). |
+| **Approver-y** | Checks out PR in worktree, runs `verify-diff.py` + real test suites first (auto-rejecting failures), then posts verdict and applies `ready-to-merge` or `changes-requested`. **Never merges PRs.** | Read-only (`Read,Grep`) diff review returning JSON `approve` / `request_changes`. |
+| **Tester-y** | Runs backend Jest + frontend typecheck/Vitest/build on `origin/main`; files at most 1 deduplicated `bug` issue on failure. | Zero LLM tokens spent when `main` is green. |
 
 ### Locked-in Operational Policies
 - **Manual PR merges only:** Agents never run `gh pr merge`; human reviews `ready-to-merge` PRs from the MacBook Air.

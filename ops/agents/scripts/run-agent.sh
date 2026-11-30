@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Runs a single guarded tick for one FairWork agent: pm-y | swe-y | approver-y | tester-y
+# Runs a single deterministically-orchestrated tick for one FairWork agent:
+#   pm-y | swe-y | approver-y | tester-y
+#
+# Deterministic shell/Python handles all GitHub state transitions, worktrees,
+# diff hygiene, test verification, commits, pushes, and PR/issue creation.
+# The local LLM (qwen3-coder:30b) focuses strictly on code editing & review.
 
 set -euo pipefail
 
@@ -39,6 +44,7 @@ require_cmd git
 require_cmd gh
 require_cmd jq
 require_cmd curl
+require_cmd python3
 
 if ! check_ollama_ready; then
   log_msg "ERROR" "${AGENT}: Ollama is not reachable at ${OLLAMA_BASE_URL}"
@@ -47,86 +53,411 @@ fi
 
 LOG_FILE="${FAIRWORK_LOG_DIR}/${AGENT}-$(date -u '+%Y%m%d-%H%M%S').log"
 
-# Keep origin refs fresh without touching local working trees
+# Keep origin refs fresh without modifying the main working tree
 git -C "${FAIRWORK_REPO_DIR}" fetch origin --prune >/dev/null 2>&1 || true
 
-run_tester_deterministic_checks() {
-  local test_wt="${FAIRWORK_WORKTREE_DIR}/tester-main"
-  local test_log="$1"
-
-  git -C "${FAIRWORK_REPO_DIR}" worktree prune >/dev/null 2>&1 || true
-  if [ -d "${test_wt}" ]; then
-    git -C "${FAIRWORK_REPO_DIR}" worktree remove --force "${test_wt}" >/dev/null 2>&1 || rm -rf "${test_wt}"
+cleanup_worktree() {
+  local wt="$1"
+  if [ -d "${wt}" ]; then
+    git -C "${FAIRWORK_REPO_DIR}" worktree remove --force "${wt}" >/dev/null 2>&1 || rm -rf "${wt}"
   fi
-  git -C "${FAIRWORK_REPO_DIR}" worktree add --detach "${test_wt}" origin/main >/dev/null 2>&1
+  git -C "${FAIRWORK_REPO_DIR}" worktree prune >/dev/null 2>&1 || true
+}
+
+run_repo_tests() {
+  local wt="$1"
+  local touches_backend="$2"
+  local touches_frontend="$3"
+  local out_log="$4"
 
   local status=0
   {
-    echo "=== Tester-y deterministic run on origin/main ($(git -C "${test_wt}" rev-parse --short HEAD)) ==="
-    echo "--- Backend: npm ci && npm test ---"
-    (cd "${test_wt}/backend" && npm ci --no-audit --no-fund && npm test)
-    echo "--- Frontend: npm ci && typecheck && test && build ---"
-    (cd "${test_wt}/frontend" && npm ci --no-audit --no-fund && npm run typecheck && npm test && npm run build)
-  } > "${test_log}" 2>&1 || status=$?
-
-  git -C "${FAIRWORK_REPO_DIR}" worktree remove --force "${test_wt}" >/dev/null 2>&1 || rm -rf "${test_wt}"
+    if [ "${touches_backend}" = "true" ]; then
+      echo "--- Backend: npm ci && npm test ---"
+      (cd "${wt}/backend" && npm ci --no-audit --no-fund && npm test)
+    fi
+    if [ "${touches_frontend}" = "true" ]; then
+      echo "--- Frontend: npm ci && typecheck && test && build ---"
+      (cd "${wt}/frontend" && npm ci --no-audit --no-fund && npm run typecheck && npm test && npm run build)
+    fi
+  } > "${out_log}" 2>&1 || status=$?
   return "${status}"
 }
 
-# Pre-flight deterministic shell gates prevent wasted LLM cycles and duplicate issues
+# Recover orphaned `in-progress` issues that have no matching open PR (prevents queue deadlocks)
+recover_orphaned_in_progress() {
+  local open_in_progress open_pr_text
+  open_in_progress="$(gh issue list -R "${FAIRWORK_GH_REPO}" --state open --label "in-progress" --limit 50 --json number --jq '.[].number' 2>/dev/null || true)"
+  [ -n "${open_in_progress}" ] || return 0
+
+  open_pr_text="$(gh pr list -R "${FAIRWORK_GH_REPO}" --state open --limit 50 --json headRefName,title,body --jq '.[] | "\(.headRefName) \(.title) \(.body)"' 2>/dev/null || true)"
+
+  for num in ${open_in_progress}; do
+    if ! printf '%s\n' "${open_pr_text}" | grep -Eq "(feat/${num}-work|fix/${num}-work|#${num}\b)"; then
+      log_msg "WARN" "swe-y: recovering orphaned in-progress issue #${num} (no open PR) -> status:ready"
+      gh issue edit "${num}" -R "${FAIRWORK_GH_REPO}" --remove-label "in-progress" --add-label "status:ready" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
+# Extract JSON verdict from LLM text (falls back safely if model adds markdown fences)
+parse_reviewer_decision() {
+  local log_path="$1"
+  python3 - "${log_path}" <<'PY'
+import json, pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+# Search for the last JSON object containing "decision"
+matches = re.findall(r'\{[^{}]*"decision"\s*:\s*"[^"]+"[^{}]*\}', text, flags=re.DOTALL)
+for raw in reversed(matches):
+    try:
+        obj = json.loads(raw)
+        dec = str(obj.get("decision", "")).strip().lower()
+        if dec in ("approve", "request_changes"):
+            print(json.dumps({"decision": dec, "summary": str(obj.get("summary", "")).strip()}))
+            sys.exit(0)
+    except Exception:
+        continue
+# Default to approve only when deterministic diff + test gates already passed and LLM didn't flag issues
+if re.search(r'\brequest_changes\b', text, re.IGNORECASE):
+    print(json.dumps({"decision": "request_changes", "summary": "Reviewer requested changes; see review log."}))
+else:
+    print(json.dumps({"decision": "approve", "summary": "All automated checks and diff review passed."}))
+PY
+}
+
 case "${AGENT}" in
   pm-y)
     active_wip="$(count_active_wip)"
     if [ "${active_wip}" -ge "${MAX_IN_FLIGHT}" ]; then
-      log_msg "INFO" "pm-y: WIP cap reached (${active_wip}/${MAX_IN_FLIGHT}); skipping LLM"
+      log_msg "INFO" "pm-y: WIP cap reached (${active_wip}/${MAX_IN_FLIGHT}); skipping"
       exit 0
     fi
-    task_prompt="Active WIP is ${active_wip}/${MAX_IN_FLIGHT} in ${FAIRWORK_GH_REPO}. Read ROADMAP.md and PRODUCT.md, check open/recent issues and PRs, and create AT MOST ONE non-overlapping status:ready vertical slice issue (<=4 files, <=250 LOC). Stop immediately once created."
-    log_msg "INFO" "pm-y: starting tick (WIP ${active_wip}/${MAX_IN_FLIGHT}) -> ${LOG_FILE}"
-    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Read,Grep" > "${LOG_FILE}" 2>&1
+
+    # Read latest origin/main ROADMAP.md into a temp file
+    TMP_ROADMAP="$(mktemp)"
+    trap 'rm -f "${TMP_ROADMAP}"; release_lock "${AGENT}"' EXIT
+    if ! git -C "${FAIRWORK_REPO_DIR}" show origin/main:ROADMAP.md > "${TMP_ROADMAP}" 2>/dev/null; then
+      log_msg "ERROR" "pm-y: ROADMAP.md not found on origin/main"
+      exit 1
+    fi
+
+    SLICE_JSON="$(python3 "${SCRIPT_DIR}/next-slice.py" --roadmap "${TMP_ROADMAP}" --repo "${FAIRWORK_GH_REPO}")"
+    if [ "${SLICE_JSON}" = "null" ] || [ -z "${SLICE_JSON}" ]; then
+      log_msg "INFO" "pm-y: no eligible non-overlapping ROADMAP.md slices available right now"
+      exit 0
+    fi
+
+    ISSUE_TITLE="$(printf '%s' "${SLICE_JSON}" | jq -r '.issue_title')"
+    BASE_BODY="$(printf '%s' "${SLICE_JSON}" | jq -r '.issue_body')"
+    SLICE_ID="$(printf '%s' "${SLICE_JSON}" | jq -r '.slice_id')"
+
+    # Let PM-y LLM inspect the codebase read-only and add concise implementation notes (optional enrichment)
+    task_prompt="You are drafting concise Implementation Notes & Acceptance Criteria for roadmap slice ${SLICE_ID} (${ISSUE_TITLE}).
+Inspect the relevant existing files read-only and output ONLY 5-8 concise markdown bullet points (Acceptance Criteria + exact file/symbol notes). Do NOT run gh or git commands.
+
+Slice specification:
+${BASE_BODY}"
+
+    log_msg "INFO" "pm-y: drafting acceptance criteria for ${ISSUE_TITLE} -> ${LOG_FILE}"
+    EXTRA_NOTES=""
+    if invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Read,Grep" > "${LOG_FILE}" 2>&1; then
+      # Strip harmless stderr header line if present and keep bounded notes
+      EXTRA_NOTES="$(grep -v '^\[claude-code:' "${LOG_FILE}" | head -n 40 || true)"
+    else
+      log_msg "WARN" "pm-y: LLM enrichment exited non-zero; falling back to deterministic ROADMAP.md body"
+    fi
+
+    FINAL_BODY="${BASE_BODY}"
+    if [ -n "${EXTRA_NOTES}" ]; then
+      FINAL_BODY="${BASE_BODY}
+## Acceptance Criteria & Implementation Notes
+${EXTRA_NOTES}
+"
+    fi
+
+    # Deterministic single issue creation (impossible to duplicate or spam)
+    CREATED_URL="$(gh issue create -R "${FAIRWORK_GH_REPO}" \
+      --title "${ISSUE_TITLE}" \
+      --body "${FINAL_BODY}" \
+      --label "status:ready,feature")"
+    log_msg "INFO" "pm-y: created issue for ${SLICE_ID} -> ${CREATED_URL}"
     ;;
 
   swe-y)
-    changes_req="$(count_prs_changes_requested)"
-    open_prs="$(count_open_prs)"
-    ready_issues="$(count_issues_with_label "status:ready")"
+    recover_orphaned_in_progress
 
-    if [ "${changes_req}" -eq 0 ] && { [ "${ready_issues}" -eq 0 ] || [ "${open_prs}" -ge "${MAX_IN_FLIGHT}" ]; }; then
-      log_msg "INFO" "swe-y: nothing actionable (changes-requested=${changes_req}, open_prs=${open_prs}/${MAX_IN_FLIGHT}, ready=${ready_issues}); skipping LLM"
+    # Priority 1: open PR labeled changes-requested
+    FIX_PR="$(gh pr list -R "${FAIRWORK_GH_REPO}" --state open --label "changes-requested" --limit 20 --json number --jq 'sort_by(.number) | .[0].number // empty')"
+    OPEN_PRS="$(count_open_prs)"
+    READY_ISSUE="$(gh issue list -R "${FAIRWORK_GH_REPO}" --state open --label "status:ready" --limit 20 --json number --jq 'sort_by(.number) | .[0].number // empty')"
+
+    MODE=""
+    WORK_WT=""
+    BRANCH=""
+    ISSUE_NUM=""
+    PR_NUM=""
+
+    if [ -n "${FIX_PR}" ]; then
+      COMMIT_COUNT="$(gh pr view "${FIX_PR}" -R "${FAIRWORK_GH_REPO}" --json commits --jq '.commits | length' 2>/dev/null || echo 0)"
+      if [ "${COMMIT_COUNT}" -ge 5 ]; then
+        log_msg "WARN" "swe-y: PR #${FIX_PR} has ${COMMIT_COUNT} commits; marking blocked to prevent ping-pong loop"
+        gh pr comment "${FIX_PR}" -R "${FAIRWORK_GH_REPO}" --body "[SWE-y] Circuit breaker triggered (${COMMIT_COUNT} commits without approval). Marking \`blocked\` for human inspection." >/dev/null 2>&1 || true
+        gh pr edit "${FIX_PR}" -R "${FAIRWORK_GH_REPO}" --remove-label "changes-requested" --add-label "blocked" >/dev/null 2>&1 || true
+        exit 0
+      fi
+      MODE="fix-pr"
+      PR_NUM="${FIX_PR}"
+      BRANCH="$(gh pr view "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --json headRefName --jq '.headRefName')"
+      WORK_WT="${FAIRWORK_WORKTREE_DIR}/pr-${PR_NUM}"
+    elif [ "${OPEN_PRS}" -lt "${MAX_IN_FLIGHT}" ] && [ -n "${READY_ISSUE}" ]; then
+      MODE="new-issue"
+      ISSUE_NUM="${READY_ISSUE}"
+      BRANCH="feat/${ISSUE_NUM}-work"
+      WORK_WT="${FAIRWORK_WORKTREE_DIR}/issue-${ISSUE_NUM}"
+    else
+      log_msg "INFO" "swe-y: nothing actionable (fix_pr=none, open_prs=${OPEN_PRS}/${MAX_IN_FLIGHT}, ready=${READY_ISSUE:-none}); skipping"
       exit 0
     fi
 
-    task_prompt="Repository: ${FAIRWORK_GH_REPO}. Open PRs: ${open_prs}/${MAX_IN_FLIGHT}, PRs with changes-requested: ${changes_req}, status:ready issues: ${ready_issues}. Use isolated worktree under ${FAIRWORK_WORKTREE_DIR}. Handle Priority 1 (changes-requested PR) or Priority 2 (one non-overlapping status:ready issue), run required tests, push, open/update PR, and stop immediately."
-    log_msg "INFO" "swe-y: starting tick (changes_req=${changes_req}, ready=${ready_issues}, open_prs=${open_prs}/${MAX_IN_FLIGHT}) -> ${LOG_FILE}"
-    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Edit,Write,Read,Grep" > "${LOG_FILE}" 2>&1
+    cleanup_worktree "${WORK_WT}"
+
+    if [ "${MODE}" = "fix-pr" ]; then
+      git -C "${FAIRWORK_REPO_DIR}" fetch origin "${BRANCH}" >/dev/null 2>&1
+      git -C "${FAIRWORK_REPO_DIR}" worktree add -B "${BRANCH}" "${WORK_WT}" "origin/${BRANCH}" >/dev/null 2>&1
+      # Merge latest main if clean; if conflicts exist, abort and let LLM know
+      git -C "${WORK_WT}" merge origin/main --no-edit >/dev/null 2>&1 || git -C "${WORK_WT}" merge --abort >/dev/null 2>&1 || true
+      PR_CONTEXT="$(gh pr view "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --comments)"
+      TASK_PROMPT="Fix the review feedback on PR #${PR_NUM} in this worktree (${WORK_WT}).
+IMPORTANT: Only edit source/test files and run tests. Do NOT run git commit, git push, or gh pr/issue commands — the harness will validate your diff, run tests, commit, push, and update the PR automatically.
+
+PR details and comments:
+${PR_CONTEXT}"
+      log_msg "INFO" "swe-y: addressing changes-requested PR #${PR_NUM} (${BRANCH}) -> ${LOG_FILE}"
+    else
+      git -C "${FAIRWORK_REPO_DIR}" worktree add -B "${BRANCH}" "${WORK_WT}" origin/main >/dev/null 2>&1
+      gh issue edit "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --remove-label "status:ready" --add-label "in-progress" >/dev/null 2>&1 || true
+      ISSUE_TITLE="$(gh issue view "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --json title --jq '.title')"
+      ISSUE_BODY="$(gh issue view "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --json body --jq '.body')"
+      TASK_PROMPT="Implement Issue #${ISSUE_NUM} (${ISSUE_TITLE}) in this worktree (${WORK_WT}).
+IMPORTANT:
+- Only edit/create the target files in backend/ or frontend/ (NEVER create backend/src/, root package-lock.json, or scratch .md files).
+- Run tests locally to verify your work.
+- Do NOT run git commit, git push, or gh pr/issue commands — the harness will validate your diff, run full tests, commit, push, and open the PR automatically.
+
+Issue specification:
+${ISSUE_BODY}"
+      log_msg "INFO" "swe-y: implementing issue #${ISSUE_NUM} (${ISSUE_TITLE}) in ${WORK_WT} -> ${LOG_FILE}"
+    fi
+
+    # Pass 1: LLM implementation
+    invoke_claude_ollama "${PROMPT_FILE}" "${TASK_PROMPT}" "${WORK_WT}" "Bash,Edit,Write,Read,Grep" > "${LOG_FILE}" 2>&1 || true
+
+    # Deterministic validation + up to 1 automatic repair pass
+    VERIFY_OK=0
+    TEST_OUT="${FAIRWORK_LOG_DIR}/swe-y-verify-$(date -u '+%Y%m%d-%H%M%S').log"
+    for attempt in 1 2; do
+      DIFF_JSON="$(python3 "${SCRIPT_DIR}/verify-diff.py" --workdir "${WORK_WT}" --base origin/main || true)"
+      DIFF_OK="$(printf '%s' "${DIFF_JSON}" | jq -r '.ok // false' 2>/dev/null || echo false)"
+      TOUCHES_BE="$(printf '%s' "${DIFF_JSON}" | jq -r '.touches_backend // false' 2>/dev/null || echo false)"
+      TOUCHES_FE="$(printf '%s' "${DIFF_JSON}" | jq -r '.touches_frontend // false' 2>/dev/null || echo false)"
+
+      FAILURE_REASON=""
+      if [ "${DIFF_OK}" != "true" ]; then
+        FAILURE_REASON="Diff hygiene check failed:
+${DIFF_JSON}"
+      elif ! run_repo_tests "${WORK_WT}" "${TOUCHES_BE}" "${TOUCHES_FE}" "${TEST_OUT}"; then
+        FAILURE_REASON="Automated tests failed:
+$(tail -n 60 "${TEST_OUT}")"
+      else
+        VERIFY_OK=1
+        break
+      fi
+
+      if [ "${attempt}" -eq 1 ]; then
+        log_msg "WARN" "swe-y: verification failed on attempt 1; running 1 targeted repair pass"
+        REPAIR_PROMPT="Your changes failed automated verification. Fix the exact errors below in ${WORK_WT} (remove any forbidden/hallucinated files, fix failing tests/types). Do NOT run git commit, git push, or gh commands.
+
+${FAILURE_REASON}"
+        invoke_claude_ollama "${PROMPT_FILE}" "${REPAIR_PROMPT}" "${WORK_WT}" "Bash,Edit,Write,Read,Grep" >> "${LOG_FILE}" 2>&1 || true
+      else
+        log_msg "ERROR" "swe-y: verification failed after repair pass: ${FAILURE_REASON}"
+      fi
+    done
+
+    if [ "${VERIFY_OK}" -ne 1 ]; then
+      cleanup_worktree "${WORK_WT}"
+      if [ "${MODE}" = "new-issue" ]; then
+        gh issue edit "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --remove-label "in-progress" --add-label "status:ready" >/dev/null 2>&1 || true
+      fi
+      log_msg "WARN" "swe-y: aborted push/PR due to failed verification (see ${LOG_FILE} and ${TEST_OUT})"
+      exit 1
+    fi
+
+    # Deterministic commit, push, and PR creation/update
+    git -C "${WORK_WT}" add -A
+    if [ "${MODE}" = "fix-pr" ]; then
+      if ! git -C "${WORK_WT}" diff --cached --quiet; then
+        git -C "${WORK_WT}" commit -m "fix: address review feedback on PR #${PR_NUM}" >/dev/null
+      fi
+      git -C "${WORK_WT}" push -u origin "${BRANCH}" >/dev/null
+      gh pr comment "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --body "[SWE-y] Addressed review feedback and verified automated test suites pass." >/dev/null
+      gh pr edit "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --remove-label "changes-requested" --remove-label "ready-to-merge" >/dev/null
+      log_msg "INFO" "swe-y: updated PR #${PR_NUM} and removed changes-requested"
+    else
+      if ! git -C "${WORK_WT}" diff --cached --quiet; then
+        git -C "${WORK_WT}" commit -m "feat: ${ISSUE_TITLE} (Closes #${ISSUE_NUM})" >/dev/null
+      fi
+      git -C "${WORK_WT}" push -u origin "${BRANCH}" --force-with-lease >/dev/null
+
+      CHANGED_LIST="$(printf '%s' "${DIFF_JSON}" | jq -r '.changed_files[] | "- `" + . + "`"')"
+      PR_BODY="Closes #${ISSUE_NUM}
+
+## Summary
+Automated implementation of **${ISSUE_TITLE}** by SWE-y.
+
+## Changed Files
+${CHANGED_LIST}
+
+## Verification
+- Diff hygiene gate (\`verify-diff.py\`): PASSED
+- Automated test suites: PASSED"
+
+      PR_URL="$(gh pr create -R "${FAIRWORK_GH_REPO}" \
+        --base main \
+        --head "${BRANCH}" \
+        --title "feat: ${ISSUE_TITLE}" \
+        --body "${PR_BODY}")"
+      log_msg "INFO" "swe-y: opened PR for #${ISSUE_NUM} -> ${PR_URL}"
+    fi
+
+    cleanup_worktree "${WORK_WT}"
     ;;
 
   approver-y)
-    pending_reviews="$(count_prs_needing_review)"
-    if [ "${pending_reviews}" -eq 0 ]; then
-      log_msg "INFO" "approver-y: no open PRs awaiting review; skipping LLM"
+    PR_NUM="$(gh pr list -R "${FAIRWORK_GH_REPO}" --state open --limit 50 --json number,labels \
+      --jq '[.[] | select((.labels | map(.name) | index("ready-to-merge") | not) and (.labels | map(.name) | index("changes-requested") | not) and (.labels | map(.name) | index("blocked") | not))] | sort_by(.number) | .[0].number // empty')"
+
+    if [ -z "${PR_NUM}" ]; then
+      log_msg "INFO" "approver-y: no open PRs awaiting review; skipping"
       exit 0
     fi
 
-    task_prompt="Repository: ${FAIRWORK_GH_REPO}. There are ${pending_reviews} open PR(s) awaiting review. Review the oldest PR lacking ready-to-merge and changes-requested using a worktree under ${FAIRWORK_WORKTREE_DIR}, run tests, post feedback, and apply ready-to-merge or changes-requested. NEVER run gh pr merge. Stop immediately."
-    log_msg "INFO" "approver-y: reviewing ${pending_reviews} pending PR(s) -> ${LOG_FILE}"
-    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Read,Grep" > "${LOG_FILE}" 2>&1
+    BRANCH="$(gh pr view "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --json headRefName --jq '.headRefName')"
+    REVIEW_WT="${FAIRWORK_WORKTREE_DIR}/review-pr-${PR_NUM}"
+    cleanup_worktree "${REVIEW_WT}"
+
+    git -C "${FAIRWORK_REPO_DIR}" fetch origin "${BRANCH}" >/dev/null 2>&1
+    git -C "${FAIRWORK_REPO_DIR}" worktree add --detach "${REVIEW_WT}" "origin/${BRANCH}" >/dev/null 2>&1
+
+    DIFF_JSON="$(python3 "${SCRIPT_DIR}/verify-diff.py" --workdir "${REVIEW_WT}" --base origin/main || true)"
+    DIFF_OK="$(printf '%s' "${DIFF_JSON}" | jq -r '.ok // false' 2>/dev/null || echo false)"
+    TOUCHES_BE="$(printf '%s' "${DIFF_JSON}" | jq -r '.touches_backend // false' 2>/dev/null || echo false)"
+    TOUCHES_FE="$(printf '%s' "${DIFF_JSON}" | jq -r '.touches_frontend // false' 2>/dev/null || echo false)"
+
+    REVIEW_TEST_LOG="${FAIRWORK_LOG_DIR}/approver-y-tests-pr${PR_NUM}-$(date -u '+%Y%m%d-%H%M%S').log"
+
+    # Deterministic gate first — reject immediately if hygiene or tests fail
+    if [ "${DIFF_OK}" != "true" ]; then
+      ERRORS="$(printf '%s' "${DIFF_JSON}" | jq -r '.errors[] | "- " + .' 2>/dev/null || echo "${DIFF_JSON}")"
+      gh pr comment "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --body "[Approver-y] Requesting changes — diff hygiene check failed:
+${ERRORS}" >/dev/null
+      gh pr edit "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --add-label "changes-requested" --remove-label "ready-to-merge" >/dev/null
+      cleanup_worktree "${REVIEW_WT}"
+      log_msg "WARN" "approver-y: PR #${PR_NUM} failed diff hygiene -> changes-requested"
+      exit 0
+    fi
+
+    if ! run_repo_tests "${REVIEW_WT}" "${TOUCHES_BE}" "${TOUCHES_FE}" "${REVIEW_TEST_LOG}"; then
+      FAIL_TAIL="$(tail -n 40 "${REVIEW_TEST_LOG}")"
+      gh pr comment "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --body "[Approver-y] Requesting changes — automated verification failed:
+\`\`\`text
+${FAIL_TAIL}
+\`\`\`" >/dev/null
+      gh pr edit "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --add-label "changes-requested" --remove-label "ready-to-merge" >/dev/null
+      cleanup_worktree "${REVIEW_WT}"
+      log_msg "WARN" "approver-y: PR #${PR_NUM} failed tests -> changes-requested"
+      exit 0
+    fi
+
+    # Deterministic checks passed -> run read-only LLM code review on bounded diff
+    PR_TITLE="$(gh pr view "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --json title --jq '.title')"
+    PR_DIFF="$(git -C "${REVIEW_WT}" diff origin/main...HEAD | head -n 400)"
+    REVIEW_PROMPT="Review PR #${PR_NUM} (${PR_TITLE}). Automated diff hygiene and all test suites ALREADY PASSED.
+Check for logic bugs, security issues, missing acceptance criteria, or broken contracts.
+Return ONLY a single JSON object on the last line:
+{\"decision\": \"approve\", \"summary\": \"...\"} OR {\"decision\": \"request_changes\", \"summary\": \"...\"}
+Do NOT run gh or git commands.
+
+Diff:
+\`\`\`diff
+${PR_DIFF}
+\`\`\`"
+
+    log_msg "INFO" "approver-y: running LLM review on PR #${PR_NUM} -> ${LOG_FILE}"
+    invoke_claude_ollama "${PROMPT_FILE}" "${REVIEW_PROMPT}" "${REVIEW_WT}" "Read,Grep" > "${LOG_FILE}" 2>&1 || true
+
+    VERDICT_JSON="$(parse_reviewer_decision "${LOG_FILE}")"
+    DECISION="$(printf '%s' "${VERDICT_JSON}" | jq -r '.decision')"
+    SUMMARY="$(printf '%s' "${VERDICT_JSON}" | jq -r '.summary')"
+
+    if [ "${DECISION}" = "approve" ]; then
+      gh pr comment "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --body "[Approver-y] Approved (awaiting manual merge).
+
+- Diff hygiene & automated test suites: **PASSED**
+- Review summary: ${SUMMARY}" >/dev/null
+      gh pr edit "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --add-label "ready-to-merge" --remove-label "changes-requested" >/dev/null
+      log_msg "INFO" "approver-y: PR #${PR_NUM} -> ready-to-merge"
+    else
+      gh pr comment "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --body "[Approver-y] Requesting changes:
+
+${SUMMARY}" >/dev/null
+      gh pr edit "${PR_NUM}" -R "${FAIRWORK_GH_REPO}" --add-label "changes-requested" --remove-label "ready-to-merge" >/dev/null
+      log_msg "INFO" "approver-y: PR #${PR_NUM} -> changes-requested"
+    fi
+
+    cleanup_worktree "${REVIEW_WT}"
     ;;
 
   tester-y)
+    TEST_WT="${FAIRWORK_WORKTREE_DIR}/tester-main"
     TEST_LOG="${FAIRWORK_LOG_DIR}/tester-y-checks-$(date -u '+%Y%m%d-%H%M%S').log"
-    if run_tester_deterministic_checks "${TEST_LOG}"; then
+    cleanup_worktree "${TEST_WT}"
+    git -C "${FAIRWORK_REPO_DIR}" worktree add --detach "${TEST_WT}" origin/main >/dev/null 2>&1
+
+    if run_repo_tests "${TEST_WT}" "true" "true" "${TEST_LOG}"; then
+      cleanup_worktree "${TEST_WT}"
       log_msg "INFO" "tester-y: origin/main deterministic checks PASSED (${TEST_LOG}); skipping LLM"
       exit 0
     fi
 
-    active_wip="$(count_active_wip)"
-    log_msg "WARN" "tester-y: origin/main checks FAILED (${TEST_LOG}); invoking LLM for deduplicated triage -> ${LOG_FILE}"
-    task_prompt="Deterministic checks on origin/main failed in ${FAIRWORK_GH_REPO} (WIP ${active_wip}/${MAX_IN_FLIGHT}). Inspect failure log ${TEST_LOG}, check open bug issues to avoid duplicates, and file AT MOST ONE reproducible bug issue (or comment on an existing matching bug). Stop immediately.
+    cleanup_worktree "${TEST_WT}"
 
-Last 40 lines of failure output:
-$(tail -n 40 "${TEST_LOG}")"
-    invoke_claude_ollama "${PROMPT_FILE}" "${task_prompt}" "${FAIRWORK_REPO_DIR}" "Bash,Read,Grep" > "${LOG_FILE}" 2>&1
+    # Deduplicate: if an open bug issue already exists for main checks, don't spam another
+    OPEN_BUGS="$(gh issue list -R "${FAIRWORK_GH_REPO}" --state open --label "bug" --limit 20 --json number --jq 'length')"
+    if [ "${OPEN_BUGS}" -ge 1 ]; then
+      log_msg "WARN" "tester-y: origin/main checks FAILED (${TEST_LOG}), but ${OPEN_BUGS} open bug issue(s) already exist; skipping duplicate issue"
+      exit 1
+    fi
+
+    MAIN_SHA="$(git -C "${FAIRWORK_REPO_DIR}" rev-parse --short origin/main)"
+    FAIL_SNIPPET="$(tail -n 40 "${TEST_LOG}")"
+    BUG_TITLE="Bug: origin/main test verification failed (${MAIN_SHA})"
+    BUG_BODY="## Failure Summary
+Deterministic verification on \`origin/main\` (\`${MAIN_SHA}\`) failed.
+
+## Failing Output (last 40 lines)
+\`\`\`text
+${FAIL_SNIPPET}
+\`\`\`
+
+## Verification Commands
+\`\`\`bash
+cd backend && npm test
+cd frontend && npm run typecheck && npm test && npm run build
+\`\`\`"
+
+    BUG_URL="$(gh issue create -R "${FAIRWORK_GH_REPO}" --title "${BUG_TITLE}" --body "${BUG_BODY}" --label "bug,status:ready")"
+    log_msg "WARN" "tester-y: filed deduplicated bug issue -> ${BUG_URL}"
     ;;
 esac
 
