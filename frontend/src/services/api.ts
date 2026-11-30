@@ -98,4 +98,9 @@ export const jobService = {
     );
     return response.data;
   },
+
+  createJob: async (jobData: Omit<Job, 'id' | 'created_at' | 'updated_at'>): Promise<ApiItemResponse<Job>> => {
+    const response = await api.post<ApiItemResponse<Job>>('/jobs', jobData);
+    return response.data;
+  },
 };

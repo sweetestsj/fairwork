@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
+import { BrowserRouter as Router, Route, Routes, Navigate } from 'react-router-dom';
 import Navigation from './components/Navigation';
 import Home from './components/Home';
 import ServicesList from './components/ServicesList';
@@ -7,6 +7,7 @@ import JobsList from './components/JobsList';
 import LoginForm from './components/LoginForm';
 import RegisterForm from './components/RegisterForm';
 import Profile from './components/Profile';
+import PostJobForm from './components/PostJobForm';
 import type { User } from './types/api';
 import './App.css';
 
@@ -44,6 +45,10 @@ function App() {
             <Route path="/login" element={<LoginForm onLogin={handleLogin} />} />
             <Route path="/register" element={<RegisterForm onRegister={handleLogin} />} />
             <Route path="/profile" element={<Profile />} />
+            <Route
+              path="/jobs/new"
+              element={isLoggedIn ? <PostJobForm /> : <Navigate to="/login" replace />}
+            />
           </Routes>
         </main>
       </div>
