@@ -154,13 +154,12 @@ import os, signal, subprocess, sys
 timeout = float(sys.argv[1])
 cmd = sys.argv[2:]
 proc = subprocess.Popen(cmd, start_new_session=True)
-try:
-    sys.exit(proc.wait(timeout=timeout))
-except subprocess.TimeoutExpired:
+
+def terminate_group():
     try:
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
-        pass
+        return
     try:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
@@ -168,8 +167,21 @@ except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+def handle_term(signum, _frame):
+    terminate_group()
+    sys.exit(128 + signum)
+
+signal.signal(signal.SIGTERM, handle_term)
+try:
+    sys.exit(proc.wait(timeout=timeout))
+except subprocess.TimeoutExpired:
+    terminate_group()
     sys.stderr.write(f"[timeout] Command exceeded {int(timeout)}s and process group was terminated.\n")
     sys.exit(124)
+except KeyboardInterrupt:
+    terminate_group()
+    sys.exit(130)
 ' "${seconds}" "$@"
     return $?
   fi
