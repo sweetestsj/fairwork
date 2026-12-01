@@ -4,6 +4,13 @@ import { userService } from '../services/api';
 import type { User, UpdateProfilePayload } from '../types/api';
 import './Profile.css';
 
+// Define a more specific interface for pro users to avoid 'as any' casts
+interface ProUser extends User {
+  business_name?: string;
+  license_number?: string;
+  availability?: string;
+}
+
 const Profile = () => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -30,13 +37,17 @@ const Profile = () => {
 
         const userData = await userService.getProfile();
         setUser(userData.user);
-        setEditData({
-          name: userData.user.name || '',
-          email: userData.user.email || '',
-          business_name: userData.user.role === 'pro' ? (userData.user as any).business_name || '' : '',
-          license_number: userData.user.role === 'pro' ? (userData.user as any).license_number || '' : '',
-          availability: userData.user.role === 'pro' ? (userData.user as any).availability || '' : ''
-        });
+
+        // Type guard to ensure we have a proper user object
+        if (userData.user && typeof userData.user === 'object') {
+          setEditData({
+            name: userData.user.name || '',
+            email: userData.user.email || '',
+            business_name: userData.user.role === 'pro' ? (userData.user as ProUser).business_name || '' : '',
+            license_number: userData.user.role === 'pro' ? (userData.user as ProUser).license_number || '' : '',
+            availability: userData.user.role === 'pro' ? (userData.user as ProUser).availability || '' : ''
+          });
+        }
       } catch (err) {
         console.error('Error fetching profile:', err);
         if (axios.isAxiosError(err) && err.response?.status === 401) {
@@ -63,9 +74,9 @@ const Profile = () => {
       setEditData({
         name: user.name || '',
         email: user.email || '',
-        business_name: user.role === 'pro' ? (user as any).business_name || '' : '',
-        license_number: user.role === 'pro' ? (user as any).license_number || '' : '',
-        availability: user.role === 'pro' ? (user as any).availability || '' : ''
+        business_name: user.role === 'pro' ? (user as ProUser).business_name || '' : '',
+        license_number: user.role === 'pro' ? (user as ProUser).license_number || '' : '',
+        availability: user.role === 'pro' ? (user as ProUser).availability || '' : ''
       });
     }
   };
@@ -89,6 +100,19 @@ const Profile = () => {
       if (!emailRegex.test(editData.email)) {
         setSaveError('Invalid email format');
         return;
+      }
+
+      // Pro-specific validation
+      if (user.role === 'pro') {
+        if (!editData.business_name?.trim()) {
+          setSaveError('Business name is required for pros');
+          return;
+        }
+
+        if (!editData.license_number?.trim()) {
+          setSaveError('License number is required for pros');
+          return;
+        }
       }
 
       // Prepare payload for update
@@ -226,15 +250,15 @@ const Profile = () => {
             <>
               <div className="profile-field">
                 <label>Business Name:</label>
-                <span>{(user as any).business_name || 'N/A'}</span>
+                <span>{(user as ProUser).business_name || 'N/A'}</span>
               </div>
               <div className="profile-field">
                 <label>License Number:</label>
-                <span>{(user as any).license_number || 'N/A'}</span>
+                <span>{(user as ProUser).license_number || 'N/A'}</span>
               </div>
               <div className="profile-field">
                 <label>Availability:</label>
-                <span>{(user as any).availability || 'N/A'}</span>
+                <span>{(user as ProUser).availability || 'N/A'}</span>
               </div>
             </>
           )}
