@@ -6,6 +6,9 @@ export interface User {
   email: string;
   role: UserRole;
   created_at?: string;
+  business_name?: string;
+  license_number?: string;
+  availability?: string;
 }
 
 export interface LoginCredentials {
@@ -23,6 +26,9 @@ export interface RegisterPayload {
 export interface UpdateProfilePayload {
   name?: string;
   email?: string;
+  business_name?: string;
+  license_number?: string;
+  availability?: string;
 }
 
 export interface AuthResponse {
