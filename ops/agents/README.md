@@ -70,15 +70,20 @@ Other handy commands:
 ./ops/agents/scripts/healthcheck.sh
 ```
 
-## Remote Oversight from MacBook Air
+## Remote Oversight & Live Staging Access from MacBook Air
+
+`Tester-y` keeps a live Docker Compose staging stack (`:3001` frontend, `:3000` backend, Postgres) running 24/7 on the Mac Mini and automatically rebuilds it whenever `main` updates. To browse it from your MacBook Air:
 
 ```bash
-# Start or stop the swarm over SSH
-ssh <mac-mini-host> '~/fairwork/ops/agents/scripts/start-swarm.sh'
-ssh <mac-mini-host> '~/fairwork/ops/agents/scripts/stop-swarm.sh'
+# Forward both frontend (:3001) and backend (:3000) over SSH, then open http://localhost:3001
+ssh -N -L 3001:127.0.0.1:3001 -L 3000:127.0.0.1:3000 <mac-mini-host>
 
-# Check health over SSH
-ssh <mac-mini-host> '~/fairwork/ops/agents/scripts/healthcheck.sh'
+# Start or stop the swarm over SSH
+ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/start-swarm.sh'
+ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/stop-swarm.sh'
+
+# Check health (including live staging status) over SSH
+ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/healthcheck.sh'
 
 # Review PRs approved by Approver-y
 gh pr list -R sweetestsj/fairwork --label ready-to-merge
