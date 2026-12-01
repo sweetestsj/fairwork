@@ -287,7 +287,26 @@ ${FAILURE_REASON}"
     if [ "${VERIFY_OK}" -ne 1 ]; then
       cleanup_worktree "${WORK_WT}"
       if [ "${MODE}" = "new-issue" ]; then
-        gh issue edit "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --remove-label "in-progress" --add-label "status:ready" >/dev/null 2>&1 || true
+        PREV_STRIKES="$(gh issue view "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --json comments \
+          --jq '[.comments[]? | select(.body | startswith("[SWE-y] Attempt failed"))] | length' 2>/dev/null || echo 0)"
+        STRIKES=$((PREV_STRIKES + 1))
+        SHORT_ERR="$(printf '%s\n' "${FAILURE_REASON}" | tail -n 25)"
+        if [ "${STRIKES}" -ge "${MAX_ISSUE_STRIKES}" ]; then
+          gh issue comment "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --body "[SWE-y] Attempt failed (${STRIKES}/${MAX_ISSUE_STRIKES}) — circuit breaker triggered. Marking \`blocked\` so SWE-y can advance to the next slice.
+
+\`\`\`text
+${SHORT_ERR}
+\`\`\`" >/dev/null 2>&1 || true
+          gh issue edit "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --remove-label "in-progress" --remove-label "status:ready" --add-label "blocked" >/dev/null 2>&1 || true
+          log_msg "WARN" "swe-y: issue #${ISSUE_NUM} hit ${STRIKES}/${MAX_ISSUE_STRIKES} failures -> marked blocked"
+        else
+          gh issue comment "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --body "[SWE-y] Attempt failed (${STRIKES}/${MAX_ISSUE_STRIKES}); returning to \`status:ready\` for retry.
+
+\`\`\`text
+${SHORT_ERR}
+\`\`\`" >/dev/null 2>&1 || true
+          gh issue edit "${ISSUE_NUM}" -R "${FAIRWORK_GH_REPO}" --remove-label "in-progress" --add-label "status:ready" >/dev/null 2>&1 || true
+        fi
       fi
       log_msg "WARN" "swe-y: aborted push/PR due to failed verification (see ${LOG_FILE} and ${TEST_OUT})"
       exit 1

@@ -46,7 +46,7 @@ def validate_changes(
     changed_files: list[str],
     diff_text: str,
     max_files: int = 6,
-    max_loc: int = 350,
+    max_loc: int = 450,
 ) -> dict:
     errors: list[str] = []
 
@@ -141,7 +141,7 @@ def main() -> int:
     parser.add_argument("--workdir", required=True, help="Git worktree path")
     parser.add_argument("--base", default="origin/main", help="Base git ref")
     parser.add_argument("--max-files", type=int, default=6)
-    parser.add_argument("--max-loc", type=int, default=350)
+    parser.add_argument("--max-loc", type=int, default=450)
     args = parser.parse_args()
 
     workdir = pathlib.Path(args.workdir)

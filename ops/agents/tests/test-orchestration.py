@@ -106,6 +106,21 @@ class TestVerifyDiff(unittest.TestCase):
         self.assertIn("DROP TABLE", joined)
         self.assertIn("hardcoded local user path", joined)
 
+    def test_loc_cap_allows_420_lines_and_rejects_over_450(self):
+        files = ["frontend/src/components/Profile.tsx", "frontend/src/test/Profile.test.tsx"]
+        ok_diff = "+++ b/frontend/src/components/Profile.tsx\n" + "\n".join(
+            f"+const line{i} = {i};" for i in range(420)
+        )
+        res_ok = verify_diff.validate_changes(files, ok_diff)
+        self.assertTrue(res_ok["ok"], res_ok["errors"])
+
+        too_big = "+++ b/frontend/src/components/Profile.tsx\n" + "\n".join(
+            f"+const line{i} = {i};" for i in range(460)
+        )
+        res_big = verify_diff.validate_changes(files, too_big)
+        self.assertFalse(res_big["ok"])
+        self.assertIn("Diff exceeds LOC cap", " ".join(res_big["errors"]))
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
