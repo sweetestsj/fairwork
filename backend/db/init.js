@@ -158,8 +158,22 @@ async function initializeDatabase() {
         pro_id UUID REFERENCES pros(user_id),
         amount NUMERIC(10,2) NOT NULL,
         description TEXT,
+        status VARCHAR(20) DEFAULT 'active',
         submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
+    `);
+
+    // Add unique constraint to prevent duplicate active quotes per job/pro
+    await query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'quotes_job_id_pro_id_unique'
+        ) THEN
+          ALTER TABLE quotes ADD CONSTRAINT quotes_job_id_pro_id_unique UNIQUE (job_id, pro_id);
+        END IF;
+      END $$;
     `);
 
     // Create reviews table
