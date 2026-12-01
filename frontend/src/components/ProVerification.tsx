@@ -39,24 +39,22 @@ const ProVerification = () => {
     fetchProfileAndVerificationStatus();
   }, []);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, fileType: 'certificate_of_insurance' | 'business_registration') => {
     if (!user || user.role !== 'pro') return;
 
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
     // Validate file types and size
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.type.includes('pdf') && !file.type.includes('jpeg') && !file.type.includes('png')) {
-        setUploadError('Only PDF, JPG, and PNG files are allowed');
-        return;
-      }
+    const file = files[0];
+    if (!file.type.includes('pdf') && !file.type.includes('jpeg') && !file.type.includes('png')) {
+      setUploadError('Only PDF, JPG, and PNG files are allowed');
+      return;
+    }
 
-      if (file.size > 5 * 1024 * 1024) { // 5MB limit
-        setUploadError('File size must be less than 5MB');
-        return;
-      }
+    if (file.size > 5 * 1024 * 1024) { // 5MB limit
+      setUploadError('File size must be less than 5MB');
+      return;
     }
 
     setIsUploading(true);
@@ -66,10 +64,8 @@ const ProVerification = () => {
     try {
       const formData = new FormData();
 
-      // Add files to form data
-      for (let i = 0; i < files.length; i++) {
-        formData.append('certificate_of_insurance', files[i]);
-      }
+      // Add file to form data with correct field name
+      formData.append(fileType, file);
 
       await userService.uploadCredentials(formData);
 
@@ -128,7 +124,7 @@ const ProVerification = () => {
               type="file"
               id="certificate-of-insurance"
               accept=".pdf,.jpg,.jpeg,.png"
-              onChange={handleFileUpload}
+              onChange={(e) => handleFileUpload(e, 'certificate_of_insurance')}
               disabled={isUploading}
             />
 
@@ -137,7 +133,7 @@ const ProVerification = () => {
               type="file"
               id="business-registration"
               accept=".pdf,.jpg,.jpeg,.png"
-              onChange={handleFileUpload}
+              onChange={(e) => handleFileUpload(e, 'business_registration')}
               disabled={isUploading}
             />
           </div>
