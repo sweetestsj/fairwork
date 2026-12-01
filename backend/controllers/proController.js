@@ -98,7 +98,80 @@ const updateProProfile = async (req, res) => {
   }
 };
 
+// Upload pro credentials endpoint
+const uploadCredentials = async (req, res) => {
+  try {
+    // The user is already authenticated via middleware
+    const userId = req.user.id;
+
+    // Extract file paths from the request
+    const certificateOfInsurance = req.files?.certificate_of_insurance?.[0]?.path || null;
+    const businessRegistration = req.files?.business_registration?.[0]?.path || null;
+
+    // Update credentials in database
+    const result = await Pro.updateCredentials(userId, certificateOfInsurance, businessRegistration);
+
+    res.status(200).json({
+      message: 'Credentials uploaded successfully',
+      profile: result
+    });
+  } catch (error) {
+    console.error('Credential upload error:', error);
+
+    // Handle database connection errors
+    if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {
+      return res.status(503).json({
+        error: 'Service unavailable',
+        message: 'Database connection failed'
+      });
+    }
+
+    // Default to 500 for server errors
+    res.status(500).json({
+      error: 'Failed to upload credentials',
+      message: error.message
+    });
+  }
+};
+
+// Get pro verification status endpoint
+const getVerificationStatus = async (req, res) => {
+  try {
+    // Load fresh pro profile from database using authenticated user ID
+    const profile = await Pro.getProProfile(req.user.id);
+
+    if (!profile) {
+      return res.status(404).json({
+        error: 'Profile not found',
+        message: 'Pro profile could not be found'
+      });
+    }
+
+    res.status(200).json({
+      message: 'Verification status retrieved successfully',
+      profile
+    });
+  } catch (error) {
+    console.error('Verification status retrieval error:', error);
+
+    // Handle database connection errors
+    if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {
+      return res.status(503).json({
+        error: 'Service unavailable',
+        message: 'Database connection failed'
+      });
+    }
+
+    res.status(500).json({
+      error: 'Failed to retrieve verification status',
+      message: error.message
+    });
+  }
+};
+
 module.exports = {
   getProProfile,
-  updateProProfile
+  updateProProfile,
+  uploadCredentials,
+  getVerificationStatus
 };
