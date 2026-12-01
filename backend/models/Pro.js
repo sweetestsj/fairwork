@@ -78,6 +78,29 @@ class Pro {
       throw new Error(`Failed to upsert pro profile: ${error.message}`);
     }
   }
+
+  // Update credential files for a pro user
+  static async updateCredentials(userId, certificateOfInsurance, businessRegistration) {
+    try {
+      const result = await query(
+        `UPDATE pros SET
+          certificate_of_insurance = $1,
+          business_registration = $2,
+          verified = false,
+          updated_at = CURRENT_TIMESTAMP
+          WHERE user_id = $3 RETURNING *`,
+        [
+          certificateOfInsurance || null,
+          businessRegistration || null,
+          userId
+        ]
+      );
+
+      return result.rows[0];
+    } catch (error) {
+      throw new Error(`Failed to update credentials: ${error.message}`);
+    }
+  }
 }
 
 module.exports = Pro;
