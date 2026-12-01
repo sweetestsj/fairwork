@@ -3,7 +3,7 @@
 const express = require('express');
 const router = express.Router();
 const proController = require('../controllers/proController');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const multer = require('multer');
 
 // Configure multer for file uploads
@@ -50,5 +50,8 @@ router.get('/me', authenticateToken, proController.getProProfile);
 
 // Update pro profile (protected route)
 router.put('/me', authenticateToken, proController.updateProProfile);
+
+// Verify pro credentials (admin only route)
+router.patch('/:userId/verify', requireAdmin, proController.verifyProCredentials);
 
 module.exports = router;

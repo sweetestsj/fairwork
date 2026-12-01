@@ -101,6 +101,24 @@ class Pro {
       throw new Error(`Failed to update credentials: ${error.message}`);
     }
   }
+
+  // Verify pro credentials
+  static async verifyProCredentials(userId) {
+    try {
+      const result = await query(
+        'UPDATE pros SET verified = true WHERE user_id = $1 RETURNING *',
+        [userId]
+      );
+
+      if (result.rows.length === 0) {
+        return null;
+      }
+
+      return result.rows[0];
+    } catch (error) {
+      throw new Error(`Failed to verify pro credentials: ${error.message}`);
+    }
+  }
 }
 
 module.exports = Pro;

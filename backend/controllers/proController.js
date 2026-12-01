@@ -169,9 +169,47 @@ const getVerificationStatus = async (req, res) => {
   }
 };
 
+// Verify pro credentials endpoint (admin only)
+const verifyProCredentials = async (req, res) => {
+  try {
+    const userId = req.params.userId;
+
+    // Verify the pro credentials in database
+    const result = await Pro.verifyProCredentials(userId);
+
+    if (!result) {
+      return res.status(404).json({
+        error: 'Profile not found',
+        message: 'Pro profile could not be found'
+      });
+    }
+
+    res.status(200).json({
+      message: 'Pro credentials verified successfully',
+      profile: result
+    });
+  } catch (error) {
+    console.error('Verification error:', error);
+
+    // Handle database connection errors
+    if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {
+      return res.status(503).json({
+        error: 'Service unavailable',
+        message: 'Database connection failed'
+      });
+    }
+
+    res.status(500).json({
+      error: 'Failed to verify credentials',
+      message: error.message
+    });
+  }
+};
+
 module.exports = {
   getProProfile,
   updateProProfile,
   uploadCredentials,
-  getVerificationStatus
+  getVerificationStatus,
+  verifyProCredentials
 };
