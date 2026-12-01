@@ -23,6 +23,9 @@ export interface RegisterPayload {
 export interface UpdateProfilePayload {
   name?: string;
   email?: string;
+  business_name?: string;
+  license_number?: string;
+  availability?: string;
 }
 
 export interface AuthResponse {
