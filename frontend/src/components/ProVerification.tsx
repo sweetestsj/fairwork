@@ -45,9 +45,17 @@ const ProVerification = () => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    // Validate file types and size
+    // Validate file types and size (more robust validation)
     const file = files[0];
-    if (!file.type.includes('pdf') && !file.type.includes('jpeg') && !file.type.includes('png')) {
+
+    // Check for valid MIME types to avoid spoofing
+    const validMimeTypes = [
+      'application/pdf',
+      'image/jpeg',
+      'image/png'
+    ];
+
+    if (!validMimeTypes.includes(file.type)) {
       setUploadError('Only PDF, JPG, and PNG files are allowed');
       return;
     }
@@ -64,7 +72,7 @@ const ProVerification = () => {
     try {
       const formData = new FormData();
 
-      // Add file to form data with correct field name
+      // Add file to form data with correct field name - this matches backend expectations
       formData.append(fileType, file);
 
       await userService.uploadCredentials(formData);
@@ -73,9 +81,14 @@ const ProVerification = () => {
       const response = await userService.getVerificationStatus();
       setVerificationStatus(response.profile);
       setSuccessMessage('Credentials uploaded successfully. Awaiting verification.');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error uploading credentials:', err);
-      setUploadError('Failed to upload credentials');
+      // Better error handling for different types of errors
+      if (err.response?.data?.message) {
+        setUploadError(err.response.data.message);
+      } else {
+        setUploadError('Failed to upload credentials');
+      }
     } finally {
       setIsUploading(false);
     }
