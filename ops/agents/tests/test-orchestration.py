@@ -27,8 +27,8 @@ class TestNextSlice(unittest.TestCase):
         roadmap_text = (REPO_ROOT / "ROADMAP.md").read_text(encoding="utf-8")
         self.slices = next_slice.parse_roadmap(roadmap_text)
 
-    def test_parses_all_20_roadmap_slices(self):
-        self.assertEqual(len(self.slices), 20)
+    def test_parses_all_roadmap_slices(self):
+        self.assertEqual(len(self.slices), 22)
         self.assertEqual(self.slices[0]["slice_id"], "M1.1")
         self.assertEqual(self.slices[-1]["slice_id"], "M5.4")
 
@@ -37,6 +37,18 @@ class TestNextSlice(unittest.TestCase):
         self.assertIsNotNone(picked)
         self.assertEqual(picked["slice_id"], "M1.1")
         self.assertTrue(picked["issue_title"].startswith("M1.1:"))
+
+    def test_ignores_slice_ids_mentioned_only_in_pr_body(self):
+        merged_prs = [
+            {
+                "number": 158,
+                "title": "fix(ops): deterministic orchestration",
+                "body": "Verification: next-slice.py cleanly selects M1.1: Authenticated Job Posting.",
+            }
+        ]
+        picked = next_slice.select_next_slice(self.slices, [], [], merged_prs)
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked["slice_id"], "M1.1")
 
     def test_picks_non_overlapping_m1_3_while_m1_1_open(self):
         open_issues = [
