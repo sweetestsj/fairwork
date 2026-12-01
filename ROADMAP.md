@@ -23,10 +23,12 @@ Goal: Homeowners can post jobs against the 7 launch services; Homeowners and Pro
 
 | Slice | Title | Target Files (`<= 4`) | Max LOC | Depends On |
 | --- | --- | --- | --- | --- |
-| **M1.1** | Authenticated Job Posting (`POST /api/jobs` derives `homeowner_id` from JWT, accepts `budget`, `location`, `serviceId`, enforces homeowner role) | `backend/routes/jobs.js`, `backend/controllers/jobController.js`, `backend/models/job.js`, `backend/tests/job-create.test.js` | `<= 220` | Foundations |
+| **M1.1** | Authenticated Job CRUD Backend (`POST /api/jobs` derives `homeowner_id` from JWT and persists `budget` + `location`; `PUT` & `DELETE /api/jobs/:id` require JWT and verify homeowner ownership) | `backend/routes/jobs.js`, `backend/controllers/jobController.js`, `backend/models/job.js`, `backend/tests/job-create.test.js` | `<= 220` | Foundations |
 | **M1.2** | Frontend "Post a Job" Form (`/jobs/new` selecting from the 7 launch services, budget, Denton County ZIP/city, description) | `frontend/src/components/PostJobForm.tsx`, `frontend/src/services/api.ts`, `frontend/src/App.tsx`, `frontend/src/test/PostJobForm.test.tsx` | `<= 240` | M1.1 |
 | **M1.3** | Pro Profile Backend (`GET /api/pros/me`, `PUT /api/pros/me` upsert for `business_name`, `license_number`, DFW service area) | `backend/models/Pro.js`, `backend/controllers/proController.js`, `backend/routes/pros.js`, `backend/tests/pro.test.js` *(mount in `server.js`)* | `<= 240` | Foundations *(parallelizable with M1.1)* |
 | **M1.4** | Frontend Profile Edit UI (edit `name`/`email` via `PUT /api/auth/profile` + Pro business fields when `role === 'pro'`) | `frontend/src/components/Profile.tsx`, `frontend/src/services/api.ts`, `frontend/src/types/api.ts`, `frontend/src/test/Profile.test.tsx` | `<= 230` | M1.3 |
+| **M1.5** | Job CRUD UI & Post-a-Job Navigation (add "Post a Job" link in `Navigation.tsx` & `JobsList.tsx`, plus Homeowner inline Edit & Cancel controls wired to `PUT`/`DELETE /api/jobs/:id`) | `frontend/src/components/Navigation.tsx`, `frontend/src/components/JobsList.tsx`, `frontend/src/services/api.ts`, `frontend/src/test/JobsCrud.test.tsx` | `<= 240` | M1.1, M1.2 |
+| **M1.6** | Wire Pro Profile UI to `/api/pros/me` (load & save Pro `business_name` and `license_number` via `GET`/`PUT /api/pros/me` in `Profile.tsx` alongside `PUT /api/auth/profile`) | `frontend/src/components/Profile.tsx`, `frontend/src/services/api.ts`, `frontend/src/types/api.ts`, `frontend/src/test/Profile.test.tsx` | `<= 200` | M1.3, M1.4 |
 
 ---
 

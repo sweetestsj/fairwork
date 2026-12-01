@@ -63,15 +63,13 @@ def select_next_slice(
     open_ids: set[str] = set()
     active_files: set[str] = set()
 
-    # Any slice referenced in a merged PR title/body is completed
+    # Only match slice IDs in PR titles (not body prose/notes) to prevent false completion
     for pr in merged_prs:
         completed_ids |= extract_slice_ids_from_text(pr.get("title", ""))
-        completed_ids |= extract_slice_ids_from_text(pr.get("body", ""))
 
-    # Track open PR files and referenced slice IDs
+    # Track open PR files and referenced slice IDs (from PR titles only)
     for pr in open_prs:
         open_ids |= extract_slice_ids_from_text(pr.get("title", ""))
-        open_ids |= extract_slice_ids_from_text(pr.get("body", ""))
         for f in pr.get("files") or []:
             path = f.get("path") if isinstance(f, dict) else str(f)
             if path:
