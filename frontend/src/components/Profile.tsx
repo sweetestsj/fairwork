@@ -4,13 +4,6 @@ import { userService } from '../services/api';
 import type { User, UpdateProfilePayload } from '../types/api';
 import './Profile.css';
 
-// Define a more specific interface for pro users to avoid 'as any' casts
-interface ProUser extends User {
-  business_name?: string;
-  license_number?: string;
-  availability?: string;
-}
-
 const Profile = () => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -38,14 +31,14 @@ const Profile = () => {
         const userData = await userService.getProfile();
         setUser(userData.user);
 
-        // Type guard to ensure we have a proper user object
-        if (userData.user && typeof userData.user === 'object') {
+        // Initialize edit data from user object
+        if (userData.user) {
           setEditData({
             name: userData.user.name || '',
             email: userData.user.email || '',
-            business_name: userData.user.role === 'pro' ? (userData.user as ProUser).business_name || '' : '',
-            license_number: userData.user.role === 'pro' ? (userData.user as ProUser).license_number || '' : '',
-            availability: userData.user.role === 'pro' ? (userData.user as ProUser).availability || '' : ''
+            business_name: userData.user.role === 'pro' ? userData.user.business_name || '' : '',
+            license_number: userData.user.role === 'pro' ? userData.user.license_number || '' : '',
+            availability: userData.user.role === 'pro' ? userData.user.availability || '' : ''
           });
         }
       } catch (err) {
@@ -74,9 +67,9 @@ const Profile = () => {
       setEditData({
         name: user.name || '',
         email: user.email || '',
-        business_name: user.role === 'pro' ? (user as ProUser).business_name || '' : '',
-        license_number: user.role === 'pro' ? (user as ProUser).license_number || '' : '',
-        availability: user.role === 'pro' ? (user as ProUser).availability || '' : ''
+        business_name: user.role === 'pro' ? user.business_name || '' : '',
+        license_number: user.role === 'pro' ? user.license_number || '' : '',
+        availability: user.role === 'pro' ? user.availability || '' : ''
       });
     }
   };
@@ -250,15 +243,15 @@ const Profile = () => {
             <>
               <div className="profile-field">
                 <label>Business Name:</label>
-                <span>{(user as ProUser).business_name || 'N/A'}</span>
+                <span>{user.business_name || 'N/A'}</span>
               </div>
               <div className="profile-field">
                 <label>License Number:</label>
-                <span>{(user as ProUser).license_number || 'N/A'}</span>
+                <span>{user.license_number || 'N/A'}</span>
               </div>
               <div className="profile-field">
                 <label>Availability:</label>
-                <span>{(user as ProUser).availability || 'N/A'}</span>
+                <span>{user.availability || 'N/A'}</span>
               </div>
             </>
           )}
