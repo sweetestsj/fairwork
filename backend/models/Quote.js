@@ -8,9 +8,9 @@ class Quote {
   // Create a new quote
   async createQuote(jobId, proId, amount, description) {
     const query = `
-      INSERT INTO quotes (job_id, pro_id, amount, description)
-      VALUES ($1, $2, $3, $4)
-      RETURNING id, job_id, pro_id, amount, description, submitted_at
+      INSERT INTO quotes (job_id, pro_id, amount, description, status)
+      VALUES ($1, $2, $3, $4, 'active')
+      RETURNING id, job_id, pro_id, amount, description, status, submitted_at
     `;
 
     try {
