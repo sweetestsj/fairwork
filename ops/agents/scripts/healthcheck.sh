@@ -47,7 +47,18 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
-# 3. Active locks & worktrees
+# 3. Always-on local staging status
+if [ "${ENABLE_STAGING_DEPLOY}" = "1" ]; then
+  deployed_sha="$(cat "${FAIRWORK_STATE_DIR}/staging-deployed.sha" 2>/dev/null || echo "none")"
+  if curl -fsS --max-time 3 "${STAGING_BACKEND_URL}/health" >/dev/null 2>&1 \
+    && curl -fsS --max-time 3 "${STAGING_FRONTEND_URL}" >/dev/null 2>&1; then
+    echo "[OK] Staging live: ${STAGING_FRONTEND_URL} & ${STAGING_BACKEND_URL} (sha=${deployed_sha:0:7})"
+  else
+    echo "[WARN] Staging not currently reachable at ${STAGING_FRONTEND_URL} / ${STAGING_BACKEND_URL} (tester-y will auto-boot on next tick)"
+  fi
+fi
+
+# 4. Active locks & worktrees
 if [ -d "${FAIRWORK_LOCK_DIR}" ]; then
   active_locks="$(find "${FAIRWORK_LOCK_DIR}" -maxdepth 1 -name '*.lock' -exec basename {} \; 2>/dev/null | tr '\n' ' ' || true)"
   echo "[INFO] Active locks: ${active_locks:-none}"

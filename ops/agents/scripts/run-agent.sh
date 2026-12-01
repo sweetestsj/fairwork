@@ -438,45 +438,160 @@ ${SUMMARY}" >/dev/null
     ;;
 
   tester-y)
-    TEST_WT="${FAIRWORK_WORKTREE_DIR}/tester-main"
-    TEST_LOG="${FAIRWORK_LOG_DIR}/tester-y-checks-$(date -u '+%Y%m%d-%H%M%S').log"
-    cleanup_worktree "${TEST_WT}"
-    git -C "${FAIRWORK_REPO_DIR}" worktree add --detach "${TEST_WT}" origin/main >/dev/null 2>&1
+    MAIN_SHA="$(git -C "${FAIRWORK_REPO_DIR}" rev-parse origin/main)"
+    SHORT_SHA="${MAIN_SHA:0:7}"
+    TESTED_SHA_FILE="${FAIRWORK_STATE_DIR}/tested-main.sha"
+    DEPLOYED_SHA_FILE="${FAIRWORK_STATE_DIR}/staging-deployed.sha"
+    TESTED_SHA="$(cat "${TESTED_SHA_FILE}" 2>/dev/null || echo "")"
+    DEPLOYED_SHA="$(cat "${DEPLOYED_SHA_FILE}" 2>/dev/null || echo "")"
 
-    if run_repo_tests "${TEST_WT}" "true" "true" "${TEST_LOG}"; then
-      cleanup_worktree "${TEST_WT}"
-      log_msg "INFO" "tester-y: origin/main deterministic checks PASSED (${TEST_LOG}); skipping LLM"
-      exit 0
-    fi
+    file_dedup_bug() {
+      local title="$1"
+      local summary="$2"
+      local log_path="$3"
 
-    cleanup_worktree "${TEST_WT}"
+      local open_bugs
+      open_bugs="$(gh issue list -R "${FAIRWORK_GH_REPO}" --state open --label "bug" --limit 20 --json number --jq 'length' 2>/dev/null || echo 0)"
+      if [ "${open_bugs}" -ge 1 ]; then
+        log_msg "WARN" "tester-y: failure detected (${log_path}), but ${open_bugs} open bug issue(s) already exist; skipping duplicate issue"
+        return 0
+      fi
 
-    # Deduplicate: if an open bug issue already exists for main checks, don't spam another
-    OPEN_BUGS="$(gh issue list -R "${FAIRWORK_GH_REPO}" --state open --label "bug" --limit 20 --json number --jq 'length')"
-    if [ "${OPEN_BUGS}" -ge 1 ]; then
-      log_msg "WARN" "tester-y: origin/main checks FAILED (${TEST_LOG}), but ${OPEN_BUGS} open bug issue(s) already exist; skipping duplicate issue"
-      exit 1
-    fi
-
-    MAIN_SHA="$(git -C "${FAIRWORK_REPO_DIR}" rev-parse --short origin/main)"
-    FAIL_SNIPPET="$(tail -n 40 "${TEST_LOG}")"
-    BUG_TITLE="Bug: origin/main test verification failed (${MAIN_SHA})"
-    BUG_BODY="## Failure Summary
-Deterministic verification on \`origin/main\` (\`${MAIN_SHA}\`) failed.
+      local snippet
+      snippet="$(tail -n 40 "${log_path}" 2>/dev/null || echo "(no log output)")"
+      local bug_body="## Failure Summary
+${summary}
 
 ## Failing Output (last 40 lines)
 \`\`\`text
-${FAIL_SNIPPET}
+${snippet}
 \`\`\`
 
 ## Verification Commands
 \`\`\`bash
 cd backend && npm test
 cd frontend && npm run typecheck && npm test && npm run build
+docker compose up --build -d
 \`\`\`"
+      local bug_url
+      bug_url="$(gh issue create -R "${FAIRWORK_GH_REPO}" --title "${title}" --body "${bug_body}" --label "bug,status:ready")"
+      log_msg "WARN" "tester-y: filed deduplicated bug issue -> ${bug_url}"
+    }
 
-    BUG_URL="$(gh issue create -R "${FAIRWORK_GH_REPO}" --title "${BUG_TITLE}" --body "${BUG_BODY}" --label "bug,status:ready")"
-    log_msg "WARN" "tester-y: filed deduplicated bug issue -> ${BUG_URL}"
+    # Step 1: Run deterministic unit/typecheck/build checks whenever origin/main advances
+    if [ "${MAIN_SHA}" != "${TESTED_SHA}" ]; then
+      TEST_WT="${FAIRWORK_WORKTREE_DIR}/tester-main"
+      TEST_LOG="${FAIRWORK_LOG_DIR}/tester-y-checks-$(date -u '+%Y%m%d-%H%M%S').log"
+      cleanup_worktree "${TEST_WT}"
+      git -C "${FAIRWORK_REPO_DIR}" worktree add --detach "${TEST_WT}" "${MAIN_SHA}" >/dev/null 2>&1
+
+      if ! run_repo_tests "${TEST_WT}" "true" "true" "${TEST_LOG}"; then
+        cleanup_worktree "${TEST_WT}"
+        file_dedup_bug \
+          "Bug: origin/main test verification failed (${SHORT_SHA})" \
+          "Deterministic unit/build verification on \`origin/main\` (\`${SHORT_SHA}\`) failed." \
+          "${TEST_LOG}"
+        exit 1
+      fi
+
+      cleanup_worktree "${TEST_WT}"
+      echo "${MAIN_SHA}" > "${TESTED_SHA_FILE}"
+      log_msg "INFO" "tester-y: origin/main unit/build checks PASSED (${SHORT_SHA})"
+    fi
+
+    # Step 2: Maintain always-on local Docker Compose staging stack (:3001 frontend, :3000 backend, :5432 db)
+    if [ "${ENABLE_STAGING_DEPLOY}" = "1" ]; then
+      staging_endpoints_ok() {
+        curl -fsS --max-time 5 "${STAGING_BACKEND_URL}/health" >/dev/null 2>&1 \
+          && curl -fsS --max-time 5 "${STAGING_BACKEND_URL}/api/services" >/dev/null 2>&1 \
+          && curl -fsS --max-time 5 "${STAGING_BACKEND_URL}/api/jobs" >/dev/null 2>&1 \
+          && curl -fsS --max-time 5 "${STAGING_FRONTEND_URL}" >/dev/null 2>&1
+      }
+
+      if [ "${MAIN_SHA}" = "${DEPLOYED_SHA}" ] && staging_endpoints_ok; then
+        log_msg "INFO" "tester-y: staging up to date and healthy (${SHORT_SHA} @ ${STAGING_FRONTEND_URL})"
+        exit 0
+      fi
+
+      STAGING_LOG="${FAIRWORK_LOG_DIR}/tester-y-staging-$(date -u '+%Y%m%d-%H%M%S').log"
+      STAGING_WT="${FAIRWORK_WORKTREE_DIR}/staging-main"
+      log_msg "INFO" "tester-y: deploying origin/main (${SHORT_SHA}) to always-on staging stack -> ${STAGING_LOG}"
+
+      # Ensure Docker / Colima daemon is running
+      if ! docker info >/dev/null 2>&1; then
+        if command -v colima >/dev/null 2>&1; then
+          log_msg "INFO" "tester-y: starting Colima..."
+          colima start >> "${STAGING_LOG}" 2>&1 || true
+        fi
+      fi
+
+      if ! docker info >/dev/null 2>&1; then
+        log_msg "ERROR" "tester-y: Docker daemon is not running; cannot deploy staging"
+        exit 1
+      fi
+
+      # Prepare or update persistent staging worktree (preserves backend/uploads)
+      if [ ! -d "${STAGING_WT}/.git" ] && [ ! -f "${STAGING_WT}/.git" ]; then
+        cleanup_worktree "${STAGING_WT}"
+        git -C "${FAIRWORK_REPO_DIR}" worktree add --detach "${STAGING_WT}" "${MAIN_SHA}" >> "${STAGING_LOG}" 2>&1
+      else
+        git -C "${STAGING_WT}" checkout --detach "${MAIN_SHA}" >> "${STAGING_LOG}" 2>&1
+        git -C "${STAGING_WT}" reset --hard "${MAIN_SHA}" >> "${STAGING_LOG}" 2>&1
+        git -C "${STAGING_WT}" clean -fd -e backend/uploads >> "${STAGING_LOG}" 2>&1
+      fi
+
+      COMPOSE_CMD=()
+      if docker compose version >/dev/null 2>&1; then
+        COMPOSE_CMD=(docker compose)
+      elif command -v docker-compose >/dev/null 2>&1; then
+        COMPOSE_CMD=(docker-compose)
+      else
+        log_msg "ERROR" "tester-y: neither 'docker compose' nor 'docker-compose' found in PATH"
+        exit 1
+      fi
+
+      # Build and boot staging stack; NEVER tear down containers at the end
+      if ! (cd "${STAGING_WT}" && "${COMPOSE_CMD[@]}" -p "${STAGING_COMPOSE_PROJECT}" up --build -d) >> "${STAGING_LOG}" 2>&1; then
+        (cd "${STAGING_WT}" && "${COMPOSE_CMD[@]}" -p "${STAGING_COMPOSE_PROJECT}" logs --tail 40 backend frontend db) >> "${STAGING_LOG}" 2>&1 || true
+        file_dedup_bug \
+          "Bug: staging docker compose deploy failed (${SHORT_SHA})" \
+          "\`docker compose up --build -d\` failed for \`origin/main\` (\`${SHORT_SHA}\`)." \
+          "${STAGING_LOG}"
+        exit 1
+      fi
+
+      # Wait up to 45s for backend + frontend live HTTP 200 smoke checks
+      STAGING_READY=0
+      for _ in $(seq 1 15); do
+        if staging_endpoints_ok; then
+          STAGING_READY=1
+          break
+        fi
+        sleep 3
+      done
+
+      if [ "${STAGING_READY}" -ne 1 ]; then
+        {
+          echo "=== Live HTTP Smoke Check Failed ==="
+          echo "Backend /health  : $(curl -s -o /dev/null -w '%{http_code}' "${STAGING_BACKEND_URL}/health" || echo err)"
+          echo "Backend /services: $(curl -s -o /dev/null -w '%{http_code}' "${STAGING_BACKEND_URL}/api/services" || echo err)"
+          echo "Backend /jobs    : $(curl -s -o /dev/null -w '%{http_code}' "${STAGING_BACKEND_URL}/api/jobs" || echo err)"
+          echo "Frontend /       : $(curl -s -o /dev/null -w '%{http_code}' "${STAGING_FRONTEND_URL}" || echo err)"
+          echo "=== Container Logs ==="
+          (cd "${STAGING_WT}" && "${COMPOSE_CMD[@]}" -p "${STAGING_COMPOSE_PROJECT}" logs --tail 40 backend frontend db) || true
+        } >> "${STAGING_LOG}" 2>&1
+        file_dedup_bug \
+          "Bug: staging live smoke check failed (${SHORT_SHA})" \
+          "One or more live staging endpoints failed HTTP 200 smoke check on \`origin/main\` (\`${SHORT_SHA}\`)." \
+          "${STAGING_LOG}"
+        exit 1
+      fi
+
+      echo "${MAIN_SHA}" > "${DEPLOYED_SHA_FILE}"
+      log_msg "INFO" "tester-y: staging deployed and healthy (${SHORT_SHA} -> ${STAGING_FRONTEND_URL} & ${STAGING_BACKEND_URL})"
+    else
+      log_msg "INFO" "tester-y: origin/main checks up to date (${SHORT_SHA}); staging deploy disabled"
+    fi
     ;;
 esac
 
