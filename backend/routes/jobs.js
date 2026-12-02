@@ -3,10 +3,13 @@
 const express = require('express');
 const router = express.Router();
 const JobController = require('../controllers/jobController');
+const QuoteController = require('../controllers/quoteController');
 const db = require('../config/database');
+const { authenticateToken } = require('../middleware/auth');
 
-// Initialize job controller with database connection
+// Initialize controllers with database connection
 const jobController = new JobController(db);
+const quoteController = new QuoteController(db);
 
 // GET /api/jobs - Get all jobs (with optional category filter)
 router.get('/', (req, res) => jobController.getAllJobs(req, res));
@@ -25,5 +28,8 @@ router.put('/:id', (req, res) => jobController.updateJob(req, res));
 
 // DELETE /api/jobs/:id - Delete a job
 router.delete('/:id', (req, res) => jobController.deleteJob(req, res));
+
+// POST /api/jobs/:jobId/quotes - Submit a quote for a job (pro only)
+router.post('/:jobId/quotes', authenticateToken, (req, res) => quoteController.submitQuote(req, res));
 
 module.exports = router;

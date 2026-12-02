@@ -65,6 +65,7 @@ Seeded idempotently on startup with the 7 launch services from `PRODUCT.md`: Pre
 - pro_id (UUID, foreign key to pros.user_id)
 - amount (numeric)
 - description (text)
+- status (enum: 'active', 'accepted', 'rejected')
 - submitted_at (timestamp)
 
 ### reviews
