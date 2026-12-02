@@ -11,6 +11,12 @@ export interface User {
   availability?: string;
 }
 
+export interface VerificationStatus {
+  certificate_of_insurance: string | null;
+  business_registration: string | null;
+  verified: boolean;
+}
+
 export interface LoginCredentials {
   email: string;
   password: string;

@@ -9,6 +9,7 @@ import type {
   RegisterPayload,
   Service,
   UpdateProfilePayload,
+  VerificationStatus,
 } from '../types/api';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api';
@@ -65,6 +66,20 @@ export const userService = {
 
   updateProfile: async (payload: UpdateProfilePayload): Promise<AuthResponse> => {
     const response = await api.put<AuthResponse>('/auth/profile', payload);
+    return response.data;
+  },
+
+  getVerificationStatus: async (): Promise<{ profile: VerificationStatus }> => {
+    const response = await api.get<{ profile: VerificationStatus }>('/pros/me/verification');
+    return response.data;
+  },
+
+  uploadCredentials: async (formData: FormData): Promise<{ message: string }> => {
+    const response = await api.post<{ message: string }>('/pros/credentials', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
     return response.data;
   },
 };
