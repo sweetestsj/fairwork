@@ -110,6 +110,126 @@ class QuoteController {
       });
     }
   }
+
+  // Get all quotes for a specific job with pro details (rating, completed_jobs)
+  async getQuotesByJobId(jobId) {
+    const query = `
+      SELECT
+        q.id,
+        q.job_id,
+        q.pro_id,
+        q.amount,
+        q.description,
+        q.status,
+        q.submitted_at,
+        p.business_name,
+        p.rating,
+        p.completed_jobs
+      FROM quotes q
+      JOIN pros p ON q.pro_id = p.user_id
+      WHERE q.job_id = $1 AND q.status = 'active'
+      ORDER BY q.submitted_at DESC
+    `;
+
+    try {
+      const result = await this.db.query(query, [jobId]);
+      return result.rows;
+    } catch (error) {
+      throw new Error(`Error fetching quotes: ${error.message}`);
+    }
+  }
+
+  // Accept a quote and transition job status from open -> in_progress
+  async acceptQuote(quoteId) {
+    const client = await this.db.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      // Get quote details
+      const quoteQuery = `
+        SELECT q.job_id, q.pro_id, q.status
+        FROM quotes q
+        WHERE q.id = $1
+      `;
+
+      const quoteResult = await client.query(quoteQuery, [quoteId]);
+
+      if (quoteResult.rows.length === 0) {
+        throw new Error('Quote not found');
+      }
+
+      const quote = quoteResult.rows[0];
+
+      // Verify quote is active
+      if (quote.status !== 'active') {
+        throw new Error('Cannot accept inactive quote');
+      }
+
+      // Get job details to verify it's open
+      const jobQuery = `
+        SELECT id, status
+        FROM jobs
+        WHERE id = $1
+      `;
+
+      const jobResult = await client.query(jobQuery, [quote.job_id]);
+
+      if (jobResult.rows.length === 0) {
+        throw new Error('Job not found');
+      }
+
+      const job = jobResult.rows[0];
+
+      // Verify job is open
+      if (job.status !== 'open') {
+        throw new Error('Cannot accept quote for non-open job');
+      }
+
+      // Update job status to in_progress
+      const updateJobQuery = `
+        UPDATE jobs
+        SET status = 'in_progress'
+        WHERE id = $1
+      `;
+
+      await client.query(updateJobQuery, [quote.job_id]);
+
+      // Decline all other quotes for this job
+      const declineQuotesQuery = `
+        UPDATE quotes
+        SET status = 'declined'
+        WHERE job_id = $1 AND id != $2
+      `;
+
+      await client.query(declineQuotesQuery, [quote.job_id, quoteId]);
+
+      // Accept the selected quote (update its status to accepted)
+      const acceptQuoteQuery = `
+        UPDATE quotes
+        SET status = 'accepted'
+        WHERE id = $1
+      `;
+
+      await client.query(acceptQuoteQuery, [quoteId]);
+
+      await client.query('COMMIT');
+
+      return {
+        message: 'Quote accepted successfully',
+        data: {
+          job_id: quote.job_id,
+          pro_id: quote.pro_id,
+          quote_id: quoteId
+        }
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 }
 
 module.exports = QuoteController;

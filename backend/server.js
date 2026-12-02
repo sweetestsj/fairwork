@@ -40,6 +40,10 @@ app.use('/auth/profile', profileRoutes);
 const prosRoutes = require('./routes/pros');
 app.use('/api/pros', prosRoutes);
 
+// Quotes routes (canonical)
+const quotesRoutes = require('./routes/quotes');
+app.use('/api/quotes', quotesRoutes);
+
 // Authentication routes (canonical + legacy alias)
 const authRoutes = require('./routes/auth');
 app.use('/api/auth', authRoutes);
