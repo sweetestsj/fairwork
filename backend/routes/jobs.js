@@ -24,10 +24,10 @@ router.get('/:id', (req, res) => jobController.getJobById(req, res));
 router.post('/', (req, res) => jobController.createJob(req, res));
 
 // PUT /api/jobs/:id - Update a job
-router.put('/:id', (req, res) => jobController.updateJob(req, res));
+router.put('/:id', authenticateToken, (req, res) => jobController.updateJob(req, res));
 
 // DELETE /api/jobs/:id - Delete a job
-router.delete('/:id', (req, res) => jobController.deleteJob(req, res));
+router.delete('/:id', authenticateToken, (req, res) => jobController.deleteJob(req, res));
 
 // POST /api/jobs/:jobId/quotes - Submit a quote for a job (pro only)
 router.post('/:jobId/quotes', authenticateToken, (req, res) => quoteController.submitQuote(req, res));

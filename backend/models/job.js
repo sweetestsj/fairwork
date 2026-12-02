@@ -132,16 +132,16 @@ class Job {
 
   // Create a new job
   async createJob(jobData) {
-    const { title, description, serviceId, homeownerId } = jobData;
+    const { title, description, serviceId, homeownerId, budget, location } = jobData;
 
     const query = `
-      INSERT INTO jobs (title, description, service_id, homeowner_id, status)
-      VALUES ($1, $2, $3, $4, 'open')
-      RETURNING id, title, description, created_at, updated_at
+      INSERT INTO jobs (title, description, service_id, homeowner_id, status, budget, location)
+      VALUES ($1, $2, $3, $4, 'open', $5, $6)
+      RETURNING id, title, description, created_at, updated_at, budget, location
     `;
 
     try {
-      const result = await this.db.query(query, [title, description, serviceId, homeownerId]);
+      const result = await this.db.query(query, [title, description, serviceId, homeownerId, budget, location]);
       return result.rows[0];
     } catch (error) {
       throw new Error(`Error creating job: ${error.message}`);
@@ -150,17 +150,36 @@ class Job {
 
   // Update a job
   async updateJob(id, jobData) {
-    const { title, description, serviceId } = jobData;
+    const { title, description, serviceId, budget, location } = jobData;
 
     const query = `
       UPDATE jobs
       SET title = $1, description = $2, service_id = $3, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $4 AND status = 'open'
-      RETURNING id, title, description, created_at, updated_at
     `;
 
+    const params = [title, description, serviceId];
+    let paramIndex = 4;
+
+    // Add budget if provided
+    if (budget !== undefined) {
+      query += `, budget = $${paramIndex}`;
+      params.push(budget);
+      paramIndex++;
+    }
+
+    // Add location if provided
+    if (location !== undefined) {
+      query += `, location = $${paramIndex}`;
+      params.push(location);
+      paramIndex++;
+    }
+
+    query += ` WHERE id = $${paramIndex} AND status = 'open' RETURNING id, title, description, created_at, updated_at, budget, location`;
+
+    params.push(id);
+
     try {
-      const result = await this.db.query(query, [title, description, serviceId, id]);
+      const result = await this.db.query(query, params);
       return result.rows[0];
     } catch (error) {
       throw new Error(`Error updating job: ${error.message}`);

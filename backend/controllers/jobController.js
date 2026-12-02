@@ -151,17 +151,26 @@ class JobController {
     try {
       // Ensure req exists to prevent "Cannot read properties of undefined (reading 'body')"
       const request = req || {};
-      const { title, description, serviceId, homeownerId } = request.body;
+      const { title, description, serviceId, budget, location } = request.body;
 
       // Validate required fields
-      if (!title || !description || !serviceId || !homeownerId) {
+      if (!title || !description || !serviceId) {
         return res.status(400).json({
           success: false,
-          message: 'Title, description, serviceId, and homeownerId are required'
+          message: 'Title, description, and serviceId are required'
         });
       }
 
-      const job = await this.jobModel.createJob({ title, description, serviceId, homeownerId });
+      // Extract homeowner_id from JWT token
+      const homeownerId = request.user?.id;
+      if (!homeownerId) {
+        return res.status(401).json({
+          success: false,
+          message: 'Homeowner ID not found in token'
+        });
+      }
+
+      const job = await this.jobModel.createJob({ title, description, serviceId, homeownerId, budget, location });
       res.status(201).json({
         success: true,
         data: job
@@ -182,7 +191,7 @@ class JobController {
       // Ensure req exists to prevent "Cannot read properties of undefined (reading 'params')"
       const request = req || {};
       const { id } = request.params;
-      const { title, description, serviceId } = request.body;
+      const { title, description, serviceId, budget, location } = request.body;
 
       // Validate required fields
       if (!title || !description || !serviceId) {
@@ -192,9 +201,25 @@ class JobController {
         });
       }
 
-      const job = await this.jobModel.updateJob(id, { title, description, serviceId });
-
+      // Verify homeowner owns the job
+      const job = await this.jobModel.getJobById(id);
       if (!job) {
+        return res.status(404).json({
+          success: false,
+          message: 'Job not found'
+        });
+      }
+
+      if (job.homeowner_id !== request.user.id) {
+        return res.status(403).json({
+          success: false,
+          message: 'Unauthorized to update this job'
+        });
+      }
+
+      const updatedJob = await this.jobModel.updateJob(id, { title, description, serviceId, budget, location });
+
+      if (!updatedJob) {
         return res.status(404).json({
           success: false,
           message: 'Job not found'
@@ -203,7 +228,7 @@ class JobController {
 
       res.json({
         success: true,
-        data: job
+        data: updatedJob
       });
     } catch (error) {
       // Ensure error.message is properly handled to prevent null reference
@@ -221,6 +246,23 @@ class JobController {
       // Ensure req exists to prevent "Cannot read properties of undefined (reading 'params')"
       const request = req || {};
       const { id } = request.params;
+
+      // Verify homeowner owns the job
+      const job = await this.jobModel.getJobById(id);
+      if (!job) {
+        return res.status(404).json({
+          success: false,
+          message: 'Job not found'
+        });
+      }
+
+      if (job.homeowner_id !== request.user.id) {
+        return res.status(403).json({
+          success: false,
+          message: 'Unauthorized to delete this job'
+        });
+      }
+
       await this.jobModel.deleteJob(id);
 
       res.json({
