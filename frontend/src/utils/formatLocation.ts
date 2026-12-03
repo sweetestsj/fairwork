@@ -121,9 +121,11 @@ export function formatBudget(budget?: number | string | null): string {
   if (!Number.isFinite(numeric)) {
     return 'TBD';
   }
+  const isWholeDollar = Number.isInteger(Number(numeric.toFixed(2)));
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    maximumFractionDigits: numeric % 1 === 0 ? 0 : 2,
+    minimumFractionDigits: isWholeDollar ? 0 : 2,
+    maximumFractionDigits: isWholeDollar ? 0 : 2,
   }).format(numeric);
 }

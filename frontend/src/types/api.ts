@@ -161,11 +161,37 @@ export interface Quote {
   description: string;
   status: QuoteStatus;
   submitted_at?: string;
-  business_name?: string;
-  pro_name?: string;
+  business_name?: string | null;
+  pro_name?: string | null;
   verified?: boolean;
-  rating?: number;
-  completed_jobs?: number;
+  rating?: number | string | null;
+  completed_jobs?: number | string | null;
+}
+
+export interface QuoteWithPro extends Quote {
+  business_name?: string | null;
+  pro_name?: string | null;
+  verified?: boolean;
+  rating?: number | string | null;
+  completed_jobs?: number | string | null;
+}
+
+export interface CreateQuotePayload {
+  amount: number;
+  description: string;
+}
+
+export interface AcceptQuoteData {
+  job_id: string;
+  quote_id: string;
+  pro_id: string;
+  status: JobStatus;
+}
+
+export interface AcceptQuoteResponse {
+  success: boolean;
+  message?: string;
+  data: AcceptQuoteData;
 }
 
 export interface ProQuoteSummary {
