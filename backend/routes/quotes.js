@@ -14,4 +14,13 @@ router.get('/mine', authenticateToken, (req, res) => quoteController.getMyQuotes
 // POST /api/quotes/:quoteId/accept - Accept a quote atomically (owning homeowner only)
 router.post('/:quoteId/accept', authenticateToken, (req, res) => quoteController.acceptQuote(req, res));
 
+// POST /api/quotes/:quoteId/decline - Explicitly decline an active quote (owning homeowner only)
+router.post('/:quoteId/decline', authenticateToken, (req, res) => quoteController.declineQuote(req, res));
+
+// PUT /api/quotes/:quoteId - Edit an active quote (owning pro only, job must be open)
+router.put('/:quoteId', authenticateToken, (req, res) => quoteController.updateQuote(req, res));
+
+// DELETE /api/quotes/:quoteId - Withdraw an active quote (owning pro only, job must be open)
+router.delete('/:quoteId', authenticateToken, (req, res) => quoteController.withdrawQuote(req, res));
+
 module.exports = router;

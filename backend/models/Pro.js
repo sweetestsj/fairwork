@@ -14,6 +14,9 @@ const PUBLIC_PRO_SELECT_COLUMNS = `
     p.verified,
     p.rating,
     p.completed_jobs,
+    p.service_categories,
+    p.bio,
+    p.service_area,
     COALESCE((SELECT COUNT(*)::int FROM reviews r WHERE r.reviewee_id = p.user_id), 0) AS review_count,
     p.created_at
   FROM pros p
@@ -27,8 +30,25 @@ function wrapDbError(prefix, error) {
   return wrapped;
 }
 
+function normalizeCategories(raw) {
+  if (Array.isArray(raw)) {
+    return raw.filter((v) => typeof v === 'string' && v.trim() !== '').map((v) => v.trim());
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((v) => typeof v === 'string' && v.trim() !== '').map((v) => v.trim());
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function formatPublicPro(row) {
-  return {
+  const formatted = {
     user_id: row.user_id,
     name: row.name ?? 'Unknown Pro',
     business_name: row.business_name ?? null,
@@ -39,6 +59,17 @@ function formatPublicPro(row) {
     review_count: Number(row.review_count ?? 0),
     created_at: row.created_at ?? null
   };
+  const categories = normalizeCategories(row.service_categories);
+  if (categories.length > 0) {
+    formatted.service_categories = categories;
+  }
+  if (row.bio !== undefined && row.bio !== null && row.bio !== '') {
+    formatted.bio = row.bio;
+  }
+  if (row.service_area !== undefined && row.service_area !== null && row.service_area !== '') {
+    formatted.service_area = row.service_area;
+  }
+  return formatted;
 }
 
 class Pro {
@@ -50,7 +81,7 @@ class Pro {
   static async getProProfile(userId) {
     try {
       const result = await query(
-        'SELECT user_id, business_name, license_number, certificate_of_insurance, business_registration, verified, rating, completed_jobs, created_at, updated_at FROM pros WHERE user_id = $1',
+        'SELECT user_id, business_name, license_number, certificate_of_insurance, business_registration, verified, rating, completed_jobs, service_categories, bio, service_area, created_at, updated_at FROM pros WHERE user_id = $1',
         [userId]
       );
 
@@ -157,19 +188,45 @@ class Pro {
     }
   }
 
-  // Upsert pro profile data (ONLY business_name and license_number; preserves verification, metrics, and credentials)
+  // Upsert pro profile data (ONLY allowlisted profile fields; preserves verification, metrics, and credentials)
   static async upsertProProfile(userId, profileData = {}) {
-    const { business_name, license_number } = profileData;
+    const { business_name, license_number, service_categories, bio, service_area } = profileData;
     const hasBusinessName = business_name !== undefined;
     const hasLicenseNumber = license_number !== undefined;
+    const hasServiceCategories = service_categories !== undefined;
+    const hasBio = bio !== undefined;
+    const hasServiceArea = service_area !== undefined;
 
     try {
+      if (!hasServiceCategories && !hasBio && !hasServiceArea) {
+        const result = await query(
+          `INSERT INTO pros (user_id, business_name, license_number)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (user_id) DO UPDATE SET
+             business_name = CASE WHEN $4 THEN EXCLUDED.business_name ELSE pros.business_name END,
+             license_number = CASE WHEN $5 THEN EXCLUDED.license_number ELSE pros.license_number END,
+             updated_at = CURRENT_TIMESTAMP
+           RETURNING *`,
+          [
+            userId,
+            hasBusinessName ? (business_name || null) : null,
+            hasLicenseNumber ? (license_number || null) : null,
+            hasBusinessName,
+            hasLicenseNumber
+          ]
+        );
+        return result.rows[0];
+      }
+
       const result = await query(
-        `INSERT INTO pros (user_id, business_name, license_number)
-         VALUES ($1, $2, $3)
+        `INSERT INTO pros (user_id, business_name, license_number, service_categories, bio, service_area)
+         VALUES ($1, $2, $3, $6, $7, $8)
          ON CONFLICT (user_id) DO UPDATE SET
            business_name = CASE WHEN $4 THEN EXCLUDED.business_name ELSE pros.business_name END,
            license_number = CASE WHEN $5 THEN EXCLUDED.license_number ELSE pros.license_number END,
+           service_categories = CASE WHEN $9 THEN EXCLUDED.service_categories ELSE pros.service_categories END,
+           bio = CASE WHEN $10 THEN EXCLUDED.bio ELSE pros.bio END,
+           service_area = CASE WHEN $11 THEN EXCLUDED.service_area ELSE pros.service_area END,
            updated_at = CURRENT_TIMESTAMP
          RETURNING *`,
         [
@@ -177,7 +234,13 @@ class Pro {
           hasBusinessName ? (business_name || null) : null,
           hasLicenseNumber ? (license_number || null) : null,
           hasBusinessName,
-          hasLicenseNumber
+          hasLicenseNumber,
+          hasServiceCategories ? JSON.stringify(service_categories) : '[]',
+          hasBio ? (bio || null) : null,
+          hasServiceArea ? (service_area || null) : null,
+          hasServiceCategories,
+          hasBio,
+          hasServiceArea
         ]
       );
 

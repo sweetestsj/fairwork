@@ -233,27 +233,33 @@ const updateProfile = async (req, res) => {
     const userId = req.user.id;
 
     // Extract fields that can be updated
-    const { name, email } = req.body;
+    const { name, email, phone, address } = req.body || {};
 
     // Validate that at least one field is provided for update
-    if (!name && !email) {
+    if (name === undefined && email === undefined && phone === undefined && address === undefined) {
       return res.status(400).json({
         error: 'At least one of name or email must be provided for update'
       });
     }
 
     // If email is being updated, validate it
-    if (email) {
+    if (email !== undefined) {
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(email)) {
+      if (typeof email !== 'string' || !emailRegex.test(email)) {
         return res.status(400).json({
           error: 'Invalid email format'
         });
       }
     }
 
+    if (phone !== undefined && phone !== null && typeof phone !== 'string') {
+      return res.status(400).json({
+        error: 'Phone must be a string'
+      });
+    }
+
     // Update user in database
-    const result = await User.updateUser(userId, { name, email });
+    const result = await User.updateUser(userId, { name, email, phone, address });
 
     // Generate new token with updated information
     const token = generateToken(result);
@@ -264,7 +270,9 @@ const updateProfile = async (req, res) => {
         id: result.id,
         name: result.name,
         email: result.email,
-        role: result.role
+        role: result.role,
+        phone: result.phone ?? null,
+        address: result.address ?? null
       },
       token
     });
@@ -303,6 +311,49 @@ const updateProfile = async (req, res) => {
   }
 };
 
+// Change password endpoint (PUT /api/auth/password)
+const changePassword = async (req, res) => {
+  try {
+    const userId = req.user && req.user.id;
+    const { current_password, new_password } = req.body || {};
+
+    if (!current_password || typeof current_password !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: 'Current password is required',
+        message: 'Current password is required'
+      });
+    }
+
+    if (!new_password || typeof new_password !== 'string' || new_password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid new password',
+        message: 'New password must be at least 6 characters long'
+      });
+    }
+
+    await User.changePassword(userId, current_password, new_password);
+    return res.status(200).json({
+      success: true,
+      message: 'Password updated successfully'
+    });
+  } catch (error) {
+    if (error && error.statusCode) {
+      return res.status(error.statusCode).json({
+        success: false,
+        error: error.message,
+        message: error.message
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to update password',
+      message: error?.message || 'An unknown error occurred'
+    });
+  }
+};
+
 // Logout endpoint (client-side token removal)
 const logout = async (req, res) => {
   // For JWT tokens, logout is handled client-side by removing the token
@@ -317,5 +368,6 @@ module.exports = {
   login,
   getProfile,
   updateProfile,
+  changePassword,
   logout
 };

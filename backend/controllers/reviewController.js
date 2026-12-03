@@ -287,6 +287,63 @@ class ReviewController {
       });
     }
   }
+
+  // GET /api/jobs/:jobId/review - Fetch the verified review for a job (if one exists)
+  async getReviewByJobId(req, res) {
+    try {
+      const jobId = req && req.params && req.params.jobId;
+      if (!isValidUuid(jobId)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid job ID',
+          message: 'Job ID must be a valid UUID'
+        });
+      }
+
+      const result = await this.db.query(
+        `SELECT
+           r.id,
+           r.job_id,
+           r.reviewer_id,
+           r.reviewee_id,
+           r.rating,
+           r.comment,
+           r.created_at,
+           COALESCE(NULLIF(TRIM(u.name), ''), 'Homeowner') AS reviewer_name
+         FROM reviews r
+         LEFT JOIN users u ON r.reviewer_id = u.id
+         WHERE r.job_id = $1
+         LIMIT 1`,
+        [jobId]
+      );
+
+      const row = result.rows && result.rows.length > 0 ? result.rows[0] : null;
+      return res.status(200).json({
+        success: true,
+        data: row
+          ? {
+              ...row,
+              rating: Number(row.rating),
+            }
+          : null,
+      });
+    } catch (error) {
+      if (error && (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo')) {
+        return res.status(503).json({
+          success: false,
+          error: 'Service unavailable',
+          message: 'Database connection failed'
+        });
+      }
+
+      const errorMessage = error && typeof error.message === 'string' ? error.message : 'An unknown error occurred';
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to fetch job review',
+        message: errorMessage
+      });
+    }
+  }
 }
 
 module.exports = ReviewController;

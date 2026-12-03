@@ -88,6 +88,10 @@ async function initializeDatabase() {
       );
     `);
 
+    await query(`ALTER TABLE pros ADD COLUMN IF NOT EXISTS service_categories JSONB DEFAULT '[]'::jsonb;`);
+    await query(`ALTER TABLE pros ADD COLUMN IF NOT EXISTS bio TEXT;`);
+    await query(`ALTER TABLE pros ADD COLUMN IF NOT EXISTS service_area VARCHAR(255);`);
+
     // Create homeowners table
     await query(`
       CREATE TABLE IF NOT EXISTS homeowners (

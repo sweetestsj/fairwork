@@ -255,7 +255,13 @@ class QuoteController {
           s.category,
           s.name AS service_name,
           j.location,
-          j.budget
+          j.budget,
+          j.agreed_amount_cents,
+          j.platform_fee_cents,
+          j.tip_cents,
+          j.pro_payout_cents,
+          j.completed_at,
+          j.paid_at
         FROM quotes q
         JOIN jobs j ON q.job_id = j.id
         JOIN services s ON j.service_id = s.id
@@ -451,6 +457,270 @@ class QuoteController {
       if (client) {
         client.release();
       }
+    }
+  }
+
+  // Edit an active quote on an open job (PUT /api/quotes/:quoteId — owning pro only)
+  async updateQuote(req, res) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: 'Access token required',
+          message: 'Authentication required'
+        });
+      }
+
+      if (req.user.role !== 'pro') {
+        return res.status(403).json({
+          success: false,
+          error: 'Pro access required',
+          message: 'Only the owning pro can edit a quote'
+        });
+      }
+
+      const quoteId = req.params.quoteId;
+      if (!isValidUuid(quoteId)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid quote ID',
+          message: 'Quote ID must be a valid UUID'
+        });
+      }
+
+      const { amount, description } = req.body || {};
+      const numericAmount = parseStrictPositiveNumber(amount);
+      const amountCents = numericAmount === null ? null : Math.round(numericAmount * 100);
+      if (
+        numericAmount === null ||
+        !Number.isSafeInteger(amountCents) ||
+        amountCents < 1 ||
+        amountCents > PG_MAX_INT4
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid amount',
+          message: 'Amount must be between $0.01 and $21,474,836.47'
+        });
+      }
+
+      if (!description || typeof description !== 'string' || description.trim() === '') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid description',
+          message: 'Description is required and must be a non-empty string'
+        });
+      }
+
+      const existingRes = await this.db.query(
+        `SELECT q.id, q.pro_id, q.status, j.status AS job_status
+         FROM quotes q
+         JOIN jobs j ON q.job_id = j.id
+         WHERE q.id = $1`,
+        [quoteId]
+      );
+
+      if (!existingRes.rows || existingRes.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Quote not found',
+          message: 'The specified quote does not exist'
+        });
+      }
+
+      const existing = existingRes.rows[0];
+      if (existing.pro_id !== req.user.id) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden',
+          message: 'You can only edit your own quotes'
+        });
+      }
+
+      if (existing.status !== 'active' || existing.job_status !== 'open') {
+        return res.status(409).json({
+          success: false,
+          error: 'Quote cannot be edited',
+          message: 'Only active quotes on open jobs can be edited'
+        });
+      }
+
+      const updated = await this.db.query(
+        `UPDATE quotes
+         SET amount = $2, description = $3
+         WHERE id = $1 AND pro_id = $4 AND status = 'active'
+         RETURNING *`,
+        [quoteId, numericAmount, description.trim(), req.user.id]
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: 'Quote updated successfully',
+        data: updated.rows[0]
+      });
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to update quote',
+        message: error.message
+      });
+    }
+  }
+
+  // Withdraw an active quote on an open job (DELETE /api/quotes/:quoteId — owning pro only)
+  async withdrawQuote(req, res) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: 'Access token required',
+          message: 'Authentication required'
+        });
+      }
+
+      if (req.user.role !== 'pro') {
+        return res.status(403).json({
+          success: false,
+          error: 'Pro access required',
+          message: 'Only the owning pro can withdraw a quote'
+        });
+      }
+
+      const quoteId = req.params.quoteId;
+      if (!isValidUuid(quoteId)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid quote ID',
+          message: 'Quote ID must be a valid UUID'
+        });
+      }
+
+      const existingRes = await this.db.query(
+        `SELECT q.id, q.pro_id, q.status, j.status AS job_status
+         FROM quotes q
+         JOIN jobs j ON q.job_id = j.id
+         WHERE q.id = $1`,
+        [quoteId]
+      );
+
+      if (!existingRes.rows || existingRes.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Quote not found',
+          message: 'The specified quote does not exist'
+        });
+      }
+
+      const existing = existingRes.rows[0];
+      if (existing.pro_id !== req.user.id) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden',
+          message: 'You can only withdraw your own quotes'
+        });
+      }
+
+      if (existing.status !== 'active' || existing.job_status !== 'open') {
+        return res.status(409).json({
+          success: false,
+          error: 'Quote cannot be withdrawn',
+          message: 'Only active quotes on open jobs can be withdrawn'
+        });
+      }
+
+      const deleted = await this.db.query(
+        `DELETE FROM quotes
+         WHERE id = $1 AND pro_id = $2 AND status = 'active'
+         RETURNING *`,
+        [quoteId, req.user.id]
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: 'Quote withdrawn successfully',
+        data: deleted.rows[0]
+      });
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to withdraw quote',
+        message: error.message
+      });
+    }
+  }
+
+  // Explicitly decline an active quote (POST /api/quotes/:quoteId/decline — owning homeowner only)
+  async declineQuote(req, res) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: 'Access token required',
+          message: 'Authentication required'
+        });
+      }
+
+      const quoteId = req.params.quoteId;
+      if (!isValidUuid(quoteId)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid quote ID',
+          message: 'Quote ID must be a valid UUID'
+        });
+      }
+
+      const existingRes = await this.db.query(
+        `SELECT q.id, q.job_id, q.pro_id, q.status, j.homeowner_id, j.status AS job_status
+         FROM quotes q
+         JOIN jobs j ON q.job_id = j.id
+         WHERE q.id = $1`,
+        [quoteId]
+      );
+
+      if (!existingRes.rows || existingRes.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Quote not found',
+          message: 'The specified quote does not exist'
+        });
+      }
+
+      const existing = existingRes.rows[0];
+      if (existing.homeowner_id !== req.user.id) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden',
+          message: 'Only the owning homeowner can decline quotes on this job'
+        });
+      }
+
+      if (existing.status !== 'active' || existing.job_status !== 'open') {
+        return res.status(409).json({
+          success: false,
+          error: 'Quote cannot be declined',
+          message: 'Only active quotes on open jobs can be declined'
+        });
+      }
+
+      const updated = await this.db.query(
+        `UPDATE quotes
+         SET status = 'declined'
+         WHERE id = $1 AND status = 'active'
+         RETURNING *`,
+        [quoteId]
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: 'Quote declined',
+        data: updated.rows[0]
+      });
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to decline quote',
+        message: error.message
+      });
     }
   }
 }
