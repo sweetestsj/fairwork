@@ -125,14 +125,21 @@ const register = async (req, res) => {
 // Login endpoint
 const login = async (req, res) => {
   try {
+    const rawIdentifier =
+      req && req.body && (req.body.email !== undefined ? req.body.email : req.body.username);
+    const normalizedBody = req && req.body ? { ...req.body, email: rawIdentifier } : req?.body;
+    const normalizedReq = req ? { ...req, body: normalizedBody } : req;
+
     // Validate request body
-    const validationError = validateRequestBody(req, res, ['email', 'password']);
+    const validationError = validateRequestBody(normalizedReq, res, ['email', 'password']);
     if (validationError) return validationError;
 
-    const { email, password } = req.body;
+    const { resolveDevLoginEmail } = require('../db/devSeed');
+    const resolvedEmail = resolveDevLoginEmail(normalizedBody.email);
+    const { password } = normalizedBody;
 
     // Validate credentials
-    const user = await User.validateUserCredentials(email, password);
+    const user = await User.validateUserCredentials(resolvedEmail, password);
 
     if (!user) {
       return res.status(401).json({

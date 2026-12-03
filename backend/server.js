@@ -49,6 +49,10 @@ const authRoutes = require('./routes/auth');
 app.use('/api/auth', authRoutes);
 app.use('/auth', authRoutes);
 
+// Admin routes (canonical, strictly requireAdmin)
+const adminRoutes = require('./routes/admin');
+app.use('/api/admin', adminRoutes);
+
 // Initialize database and start server
 async function startServer() {
   try {

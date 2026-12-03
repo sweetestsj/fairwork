@@ -230,6 +230,12 @@ async function initializeDatabase() {
       );
     }
 
+    // Idempotently seed dev/staging test accounts (admin, homeowner1, pro1, pro2) in non-prod only
+    const { isDevTestAccountsEnabled, seedDevTestAccounts } = require('./devSeed');
+    if (isDevTestAccountsEnabled()) {
+      await seedDevTestAccounts(query);
+    }
+
     console.log('Database tables initialized successfully');
   } catch (error) {
     // If the database connection fails, we still want to continue for staging environments
