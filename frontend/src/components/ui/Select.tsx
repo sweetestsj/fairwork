@@ -38,7 +38,9 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
     const errorId = `${selectId}-error`;
     const hintId = `${selectId}-hint`;
 
-    const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') || undefined;
+    const describedBy =
+      [error ? errorId : null, !error && hint ? hintId : null].filter(Boolean).join(' ') ||
+      undefined;
 
     return (
       <div className={['flex flex-col gap-1.5', containerClassName].filter(Boolean).join(' ')}>

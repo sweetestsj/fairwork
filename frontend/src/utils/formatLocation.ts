@@ -2,6 +2,9 @@ import type { JobLocation } from '../types/api';
 
 const STATE_PATTERN = /,\s*[A-Z]{2}\b/;
 
+const toTrimmedString = (value: unknown): string =>
+  typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+
 /**
  * Formats either a structured JSONB JobLocation ({ city, zip, address })
  * or a legacy string location into a clean Denton County display string
@@ -43,9 +46,9 @@ export function formatLocation(
     return fallback;
   }
 
-  const city = locObj.city?.trim() || '';
-  const zip = locObj.zip?.trim() || '';
-  const address = locObj.address?.trim() || '';
+  const city = toTrimmedString(locObj.city);
+  const zip = toTrimmedString(locObj.zip);
+  const address = toTrimmedString(locObj.address);
 
   if (city && zip) {
     const cityWithState = STATE_PATTERN.test(city) ? city : `${city}, TX`;
@@ -87,12 +90,15 @@ export function parseLocationFields(location?: JobLocation | string | null): {
     const trimmed = location.trim();
     if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
       try {
-        const parsed = JSON.parse(trimmed) as JobLocation;
-        return {
-          city: parsed.city?.trim() || '',
-          zip: parsed.zip?.trim() || '',
-          address: parsed.address?.trim() || '',
-        };
+        const parsed = JSON.parse(trimmed) as JobLocation | null;
+        if (parsed && typeof parsed === 'object') {
+          return {
+            city: toTrimmedString(parsed.city),
+            zip: toTrimmedString(parsed.zip),
+            address: toTrimmedString(parsed.address),
+          };
+        }
+        return { city: trimmed, zip: '', address: trimmed };
       } catch {
         return { city: trimmed, zip: '', address: trimmed };
       }
@@ -101,9 +107,9 @@ export function parseLocationFields(location?: JobLocation | string | null): {
   }
 
   return {
-    city: location.city?.trim() || '',
-    zip: location.zip?.trim() || '',
-    address: location.address?.trim() || '',
+    city: toTrimmedString(location.city),
+    zip: toTrimmedString(location.zip),
+    address: toTrimmedString(location.address),
   };
 }
 

@@ -335,6 +335,31 @@ describe('FairWork Frontend (Bidro UI + Denton County Marketplace)', () => {
     expect(localStorage.getItem('token')).toBe('jwt-pro-token');
   });
 
+  it('handles ?role=PRO case-insensitively and safely rejects ?role=admin to homeowner', () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/register?role=PRO']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <RegisterForm />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const proSelect = screen.getByLabelText(/account type/i) as HTMLSelectElement;
+    expect(proSelect.value).toBe('pro');
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/register?role=admin']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <RegisterForm />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const adminFallbackSelect = screen.getByLabelText(/account type/i) as HTMLSelectElement;
+    expect(adminFallbackSelect.value).toBe('homeowner');
+  });
+
   it('hydrates AuthContext from localStorage token via GET /api/auth/profile and clears invalid tokens', async () => {
     localStorage.setItem('token', 'persisted-jwt');
     vi.mocked(userService.getProfile).mockResolvedValueOnce({

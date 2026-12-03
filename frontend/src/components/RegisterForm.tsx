@@ -29,8 +29,16 @@ interface RegisterFormState {
   role: 'homeowner' | 'pro';
 }
 
+const normalizeRoleParam = (roleParam: string | null): 'homeowner' | 'pro' | null => {
+  const normalized = roleParam?.trim().toLowerCase();
+  if (normalized === 'pro' || normalized === 'homeowner') {
+    return normalized;
+  }
+  return null;
+};
+
 const getInitialRole = (roleParam: string | null): 'homeowner' | 'pro' => {
-  return roleParam === 'pro' ? 'pro' : 'homeowner';
+  return normalizeRoleParam(roleParam) ?? 'homeowner';
 };
 
 const RegisterForm = ({ onRegister }: RegisterFormProps = {}) => {
@@ -50,8 +58,9 @@ const RegisterForm = ({ onRegister }: RegisterFormProps = {}) => {
   const [loading, setLoading] = useState<boolean>(false);
 
   useEffect(() => {
-    if (roleParam === 'pro' || roleParam === 'homeowner') {
-      setFormData((prev) => ({ ...prev, role: roleParam }));
+    const normalizedRole = normalizeRoleParam(roleParam);
+    if (normalizedRole) {
+      setFormData((prev) => ({ ...prev, role: normalizedRole }));
     }
   }, [roleParam]);
 

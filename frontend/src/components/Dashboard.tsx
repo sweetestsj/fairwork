@@ -53,6 +53,8 @@ interface EditJobFormState {
   description: string;
 }
 
+const ZIP_PATTERN = /^\d{5}$/;
+
 const HomeownerDashboard = ({ user }: { user: User }) => {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
@@ -115,20 +117,37 @@ const HomeownerDashboard = ({ user }: { user: User }) => {
     });
   };
 
+  const canManageJob = (job: Job): boolean =>
+    job.status === 'open' && Boolean(user.id) && job.homeowner_id === user.id;
+
   const handleEditSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!editingJob) return;
 
     const trimmedTitle = editForm.title.trim();
+    const trimmedCity = editForm.city.trim();
+    const trimmedZip = editForm.zip.trim();
     const trimmedDesc = editForm.description.trim();
     const budgetNum = Number(editForm.budget);
 
-    if (!trimmedTitle || !trimmedDesc) {
-      setEditError('Title and description are required.');
+    if (!trimmedTitle) {
+      setEditError('Job title is required.');
       return;
     }
-    if (!Number.isFinite(budgetNum) || budgetNum <= 0) {
+    if (!trimmedCity) {
+      setEditError('Denton County city is required.');
+      return;
+    }
+    if (!ZIP_PATTERN.test(trimmedZip)) {
+      setEditError('Please enter a valid 5-digit ZIP code.');
+      return;
+    }
+    if (!editForm.budget.trim() || !Number.isFinite(budgetNum) || budgetNum <= 0) {
       setEditError('Please enter a valid positive budget.');
+      return;
+    }
+    if (!trimmedDesc) {
+      setEditError('Job description is required.');
       return;
     }
 
@@ -140,11 +159,16 @@ const HomeownerDashboard = ({ user }: { user: User }) => {
         description: trimmedDesc,
         budget: budgetNum,
         location: {
-          city: editForm.city.trim() || 'Denton',
-          zip: editForm.zip.trim(),
+          city: trimmedCity,
+          zip: trimmedZip,
         },
       });
-      const updatedJob = response.data;
+      const updatedJob = response?.data || {
+        title: trimmedTitle,
+        description: trimmedDesc,
+        budget: budgetNum,
+        location: { city: trimmedCity, zip: trimmedZip },
+      };
       setJobs((prev) => prev.map((j) => (j.id === editingJob.id ? { ...j, ...updatedJob } : j)));
       setEditingJob(null);
       setFeedback('Job updated successfully.');
@@ -165,10 +189,10 @@ const HomeownerDashboard = ({ user }: { user: User }) => {
     setCancelError(null);
     try {
       const response = await jobService.cancelJob(cancellingJob.id);
-      const cancelled = response.data;
+      const cancelled = response?.data;
       setJobs((prev) =>
         prev.map((j) =>
-          j.id === cancellingJob.id ? { ...j, ...cancelled, status: 'cancelled' } : j
+          j.id === cancellingJob.id ? { ...j, ...(cancelled || {}), status: 'cancelled' } : j
         )
       );
       setCancellingJob(null);
@@ -355,7 +379,7 @@ const HomeownerDashboard = ({ user }: { user: User }) => {
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                       </Link>
 
-                      {job.status === 'open' && (
+                      {canManageJob(job) && (
                         <div className="flex items-center gap-2">
                           <Button
                             variant="outline"
@@ -395,7 +419,12 @@ const HomeownerDashboard = ({ user }: { user: User }) => {
         title="Edit Open Job"
         description="Update your job scope, Denton County location, or target budget."
       >
-        <form id="dashboard-edit-job-form" onSubmit={handleEditSubmit} className="space-y-4">
+        <form
+          id="dashboard-edit-job-form"
+          onSubmit={handleEditSubmit}
+          noValidate
+          className="space-y-4"
+        >
           {editError && <Alert variant="error">{editError}</Alert>}
           <Input
             label="Job Title"
@@ -421,13 +450,17 @@ const HomeownerDashboard = ({ user }: { user: User }) => {
               placeholder="e.g., Denton"
               value={editForm.city}
               onChange={(e) => setEditForm((prev) => ({ ...prev, city: e.target.value }))}
+              required
             />
             <Input
               label="ZIP Code"
               name="zip"
+              inputMode="numeric"
+              maxLength={5}
               placeholder="e.g., 76201"
               value={editForm.zip}
               onChange={(e) => setEditForm((prev) => ({ ...prev, zip: e.target.value }))}
+              required
             />
           </div>
           <Textarea

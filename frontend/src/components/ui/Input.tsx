@@ -15,7 +15,9 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     const errorId = `${inputId}-error`;
     const hintId = `${inputId}-hint`;
 
-    const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') || undefined;
+    const describedBy =
+      [error ? errorId : null, !error && hint ? hintId : null].filter(Boolean).join(' ') ||
+      undefined;
 
     return (
       <div className={['flex flex-col gap-1.5', containerClassName].filter(Boolean).join(' ')}>

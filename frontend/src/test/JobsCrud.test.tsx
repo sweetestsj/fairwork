@@ -5,7 +5,8 @@ import JobsList from '../components/JobsList';
 import PostJobForm from '../components/PostJobForm';
 import { AuthProvider } from '../context/AuthContext';
 import { jobService, serviceService, userService } from '../services/api';
-import type { Job, Service, User } from '../types/api';
+import type { Job, JobLocation, Service, User } from '../types/api';
+import { formatLocation, parseLocationFields } from '../utils/formatLocation';
 
 vi.mock('../services/api', () => ({
   api: {
@@ -437,6 +438,30 @@ describe('M1.5 PostJobForm & JobsList CRUD', () => {
       // Edit/Cancel buttons disappear once cancelled
       expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /cancel job/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('formatLocation & parseLocationFields numeric JSONB safety', () => {
+    it('formats and parses numeric JSONB zip values cleanly without throwing', () => {
+      const numericZipLocation = {
+        city: 'Denton',
+        zip: 76201 as unknown as string,
+      } as JobLocation;
+
+      expect(formatLocation(numericZipLocation)).toBe('Denton, TX 76201');
+      expect(parseLocationFields(numericZipLocation)).toEqual({
+        city: 'Denton',
+        zip: '76201',
+        address: '',
+      });
+
+      const stringifiedNumericZip = '{"city":"Lewisville","zip":75057}';
+      expect(formatLocation(stringifiedNumericZip)).toBe('Lewisville, TX 75057');
+      expect(parseLocationFields(stringifiedNumericZip)).toEqual({
+        city: 'Lewisville',
+        zip: '75057',
+        address: '',
+      });
     });
   });
 });

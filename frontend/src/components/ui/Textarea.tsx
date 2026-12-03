@@ -15,7 +15,9 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     const errorId = `${textareaId}-error`;
     const hintId = `${textareaId}-hint`;
 
-    const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') || undefined;
+    const describedBy =
+      [error ? errorId : null, !error && hint ? hintId : null].filter(Boolean).join(' ') ||
+      undefined;
 
     return (
       <div className={['flex flex-col gap-1.5', containerClassName].filter(Boolean).join(' ')}>
