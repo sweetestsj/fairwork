@@ -10,11 +10,29 @@ DEFAULT_REPO_DIR="$(cd "${OPS_AGENTS_DIR}/../.." && pwd)"
 # Ensure Homebrew & common user tool bins are on PATH (important inside non-login tmux shells)
 export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${PATH}"
 
+# Capture caller-supplied overrides before sourcing config.env so env vars win over config.env
+_CALLER_SWARM_MODE=""
+if [ -n "${SWARM_MODE:-}" ]; then
+  _CALLER_SWARM_MODE="${SWARM_MODE}"
+fi
+_CALLER_TESTER_FILE_BUG_ISSUES=""
+if [ -n "${TESTER_FILE_BUG_ISSUES:-}" ]; then
+  _CALLER_TESTER_FILE_BUG_ISSUES="${TESTER_FILE_BUG_ISSUES}"
+fi
+
 # Load user config if present, then apply sanitized defaults
 FAIRWORK_AGENT_CONFIG="${FAIRWORK_AGENT_CONFIG:-${HOME}/.config/fairwork-agents/config.env}"
 if [ -f "${FAIRWORK_AGENT_CONFIG}" ]; then
   # shellcheck disable=SC1090
   source "${FAIRWORK_AGENT_CONFIG}"
+fi
+
+# Restore caller env overrides over config.env
+if [ -n "${_CALLER_SWARM_MODE}" ]; then
+  SWARM_MODE="${_CALLER_SWARM_MODE}"
+fi
+if [ -n "${_CALLER_TESTER_FILE_BUG_ISSUES}" ]; then
+  TESTER_FILE_BUG_ISSUES="${_CALLER_TESTER_FILE_BUG_ISSUES}"
 fi
 
 FAIRWORK_GH_REPO="${FAIRWORK_GH_REPO:-sweetestsj/fairwork}"
@@ -45,6 +63,17 @@ AGENT_MAX_TURNS="${AGENT_MAX_TURNS:-30}"
 AGENT_TIMEOUT_SECONDS="${AGENT_TIMEOUT_SECONDS:-900}"
 CLAUDE_EXTRA_ARGS="${CLAUDE_EXTRA_ARGS:---dangerously-skip-permissions}"
 CLAUDE_DISALLOWED_TOOLS="${CLAUDE_DISALLOWED_TOOLS:-Agent,Task,TodoWrite,Glob,ReportFindings,ScheduleWakeup,Skill,Workflow}"
+SWARM_MODE="${SWARM_MODE:-full}"
+if [ -n "${TESTER_FILE_BUG_ISSUES:-}" ]; then
+  _TESTER_FILE_BUG_ISSUES_EXPLICIT=1
+else
+  _TESTER_FILE_BUG_ISSUES_EXPLICIT=0
+  if [ "${SWARM_MODE}" = "staging-only" ]; then
+    TESTER_FILE_BUG_ISSUES="0"
+  else
+    TESTER_FILE_BUG_ISSUES="1"
+  fi
+fi
 SWARM_CYCLE_INTERVAL_SECONDS="${SWARM_CYCLE_INTERVAL_SECONDS:-180}"
 SWARM_AGENT_STAGGER_SECONDS="${SWARM_AGENT_STAGGER_SECONDS:-10}"
 SWARM_TMUX_SESSION="${SWARM_TMUX_SESSION:-fairwork-swarm}"
@@ -53,6 +82,47 @@ STAGING_COMPOSE_PROJECT="${STAGING_COMPOSE_PROJECT:-fairwork}"
 STAGING_FRONTEND_URL="${STAGING_FRONTEND_URL:-http://127.0.0.1:3001}"
 STAGING_BACKEND_URL="${STAGING_BACKEND_URL:-http://127.0.0.1:3000}"
 LOG_RETENTION_DAYS="${LOG_RETENTION_DAYS:-14}"
+
+validate_swarm_mode() {
+  local mode
+  if [ $# -gt 0 ]; then
+    mode="$1"
+  else
+    mode="${SWARM_MODE:-}"
+  fi
+  case "${mode}" in
+    full|staging-only)
+      return 0
+      ;;
+    *)
+      echo "Invalid SWARM_MODE: '${mode}' (expected 'full' or 'staging-only')" >&2
+      return 1
+      ;;
+  esac
+}
+
+resolve_swarm_mode_defaults() {
+  validate_swarm_mode "${SWARM_MODE:-}" || return 1
+
+  if [ "${_TESTER_FILE_BUG_ISSUES_EXPLICIT:-0}" -ne 1 ]; then
+    if [ "${SWARM_MODE}" = "staging-only" ]; then
+      TESTER_FILE_BUG_ISSUES="0"
+    else
+      TESTER_FILE_BUG_ISSUES="1"
+    fi
+  fi
+
+  case "${TESTER_FILE_BUG_ISSUES:-}" in
+    0|1)
+      ;;
+    *)
+      echo "Invalid TESTER_FILE_BUG_ISSUES: '${TESTER_FILE_BUG_ISSUES:-}' (expected '0' or '1')" >&2
+      return 1
+      ;;
+  esac
+
+  export SWARM_MODE TESTER_FILE_BUG_ISSUES
+}
 
 ensure_state_dirs() {
   mkdir -p "${FAIRWORK_LOG_DIR}" "${FAIRWORK_LOCK_DIR}" "${FAIRWORK_WORKTREE_DIR}"

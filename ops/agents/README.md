@@ -57,6 +57,11 @@ Other handy commands:
 # Run in foreground without tmux
 ./ops/agents/scripts/start-swarm.sh --foreground
 
+# Run in staging-only mode (runs ONLY Tester-y; no Ollama/Claude required, no competing PRs/issues)
+./ops/agents/scripts/start-swarm.sh --staging-only
+./ops/agents/scripts/start-swarm.sh --staging-only --foreground
+./ops/agents/scripts/swarm-loop.sh --staging-only
+
 # Restart script-managed Ollama with updated tuning env vars
 ./ops/agents/scripts/start-ollama.sh --restart
 
@@ -68,6 +73,28 @@ Other handy commands:
 
 # Check Ollama, model readiness, gh auth, WIP counts, and recent logs
 ./ops/agents/scripts/healthcheck.sh
+./ops/agents/scripts/healthcheck.sh --staging-only
+```
+
+## Staging-Only Mode (`SWARM_MODE=staging-only`)
+
+Use `staging-only` mode when cloud agents or human developers are actively opening PRs and you want the Mac Mini to keep the always-on Docker Compose staging stack updated without running `PM-y`, `SWE-y`, `Approver-y`, or local Ollama/Claude Code:
+
+- **Runs only `Tester-y`:** `swarm-loop.sh` restricts `AGENTS=(tester-y)` and skips `approver-y`, `swe-y`, and `pm-y`.
+- **Zero LLM / Ollama footprint:** `start-swarm.sh`, `swarm-loop.sh`, `run-agent.sh tester-y`, and `healthcheck.sh` do not require `ollama` or `claude` on `PATH` and skip `start-ollama.sh` and Ollama API readiness checks.
+- **No competing bug issues by default:** `TESTER_FILE_BUG_ISSUES` automatically defaults to `0` in `staging-only` mode (and `1` in `full` mode), logging failures without calling `gh issue create`.
+
+```bash
+# Start staging-only via CLI flag (tmux by default; add --foreground to stay attached)
+./ops/agents/scripts/start-swarm.sh --staging-only
+
+# Or via environment variable / ~/.config/fairwork-agents/config.env
+SWARM_MODE=staging-only ./ops/agents/scripts/start-swarm.sh
+SWARM_MODE=staging-only ./ops/agents/scripts/healthcheck.sh
+
+# Explicitly override automatic bug issue filing in either mode
+TESTER_FILE_BUG_ISSUES=1 ./ops/agents/scripts/start-swarm.sh --staging-only
+TESTER_FILE_BUG_ISSUES=0 ./ops/agents/scripts/run-agent.sh tester-y
 ```
 
 ## Remote Oversight & Live Staging Access from MacBook Air
@@ -78,12 +105,14 @@ Other handy commands:
 # Forward both frontend (:3001) and backend (:3000) over SSH, then open http://localhost:3001
 ssh -N -L 3001:127.0.0.1:3001 -L 3000:127.0.0.1:3000 <mac-mini-host>
 
-# Start or stop the swarm over SSH
+# Start or stop the swarm over SSH (add --staging-only to run Tester-y staging only)
 ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/start-swarm.sh'
+ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/start-swarm.sh --staging-only'
 ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/stop-swarm.sh'
 
 # Check health (including live staging status) over SSH
 ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/healthcheck.sh'
+ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/healthcheck.sh --staging-only'
 
 # Review PRs approved by Approver-y
 gh pr list -R sweetestsj/fairwork --label ready-to-merge
