@@ -68,6 +68,7 @@ async function deleteFile(filename) {
 }
 
 module.exports = {
+  uploadDir,
   validateFile,
   saveFile,
   deleteFile

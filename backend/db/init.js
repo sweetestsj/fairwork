@@ -163,6 +163,11 @@ async function initializeDatabase() {
       );
     `);
 
+    // Ensure quotes.status exists on pre-existing databases
+    await query(`
+      ALTER TABLE quotes ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'active';
+    `);
+
     // Add unique constraint to prevent duplicate active quotes per job/pro
     await query(`
       DO $$

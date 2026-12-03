@@ -1,9 +1,7 @@
-const fs = require('fs').promises;
 const path = require('path');
-const { validateFile, saveFile, deleteFile } = require('../services/storage');
 
 // Mock fs module to avoid actual file system operations during tests
-jest.mock('fs').mock('fs', () => ({
+jest.mock('fs', () => ({
   promises: {
     access: jest.fn(),
     mkdir: jest.fn(),
@@ -12,11 +10,15 @@ jest.mock('fs').mock('fs', () => ({
   }
 }));
 
+const fs = require('fs').promises;
+const { validateFile, saveFile, deleteFile } = require('../services/storage');
+
 describe('Storage Service', () => {
   const mockFileBuffer = Buffer.from('test content');
+  const expectedUploadDir = path.resolve(__dirname, '../uploads');
+  const expectedTestPdfPath = path.join(expectedUploadDir, 'test.pdf');
 
   beforeEach(() => {
-    // Clear all mocks before each test
     jest.clearAllMocks();
   });
 
@@ -49,34 +51,28 @@ describe('Storage Service', () => {
 
   describe('saveFile', () => {
     it('should save file to uploads directory', async () => {
-      const mockFilePath = '/backend/uploads/test.pdf';
-
-      // Mock the fs access to simulate directory exists
-      require('fs').promises.access.mockResolvedValue();
-      require('fs').promises.writeFile.mockResolvedValue();
+      fs.access.mockResolvedValue();
+      fs.writeFile.mockResolvedValue();
 
       const result = await saveFile(mockFileBuffer, 'test.pdf');
 
-      expect(result).toBe('/backend/uploads/test.pdf');
-      expect(require('fs').promises.writeFile).toHaveBeenCalledWith(
-        mockFilePath,
+      expect(result).toBe(expectedTestPdfPath);
+      expect(fs.writeFile).toHaveBeenCalledWith(
+        expectedTestPdfPath,
         mockFileBuffer
       );
     });
 
     it('should create uploads directory if it does not exist', async () => {
-      const mockFilePath = '/backend/uploads/test.pdf';
-
-      // Mock the fs access to simulate directory does not exist
-      require('fs').promises.access.mockRejectedValue(new Error('Directory not found'));
-      require('fs').promises.mkdir.mockResolvedValue();
-      require('fs').promises.writeFile.mockResolvedValue();
+      fs.access.mockRejectedValue(new Error('Directory not found'));
+      fs.mkdir.mockResolvedValue();
+      fs.writeFile.mockResolvedValue();
 
       const result = await saveFile(mockFileBuffer, 'test.pdf');
 
-      expect(result).toBe('/backend/uploads/test.pdf');
-      expect(require('fs').promises.mkdir).toHaveBeenCalledWith(
-        '/backend/uploads',
+      expect(result).toBe(expectedTestPdfPath);
+      expect(fs.mkdir).toHaveBeenCalledWith(
+        expectedUploadDir,
         { recursive: true }
       );
     });
@@ -84,18 +80,16 @@ describe('Storage Service', () => {
 
   describe('deleteFile', () => {
     it('should delete file successfully', async () => {
-      require('fs').promises.unlink.mockResolvedValue();
+      fs.unlink.mockResolvedValue();
 
       const result = await deleteFile('test.pdf');
 
       expect(result).toBe(true);
-      expect(require('fs').promises.unlink).toHaveBeenCalledWith(
-        '/backend/uploads/test.pdf'
-      );
+      expect(fs.unlink).toHaveBeenCalledWith(expectedTestPdfPath);
     });
 
     it('should return false when file does not exist', async () => {
-      require('fs').promises.unlink.mockRejectedValue(new Error('File not found'));
+      fs.unlink.mockRejectedValue(new Error('File not found'));
 
       const result = await deleteFile('nonexistent.pdf');
 

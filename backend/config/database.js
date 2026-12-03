@@ -14,8 +14,9 @@ const poolConfig = process.env.DATABASE_URL
 
 const pool = new Pool(poolConfig);
 
-// Export the pool wrapped in a query function for compatibility with existing models
+// Export the pool wrapped in query/connect helpers for models and transactional controllers
 module.exports = {
   query: (text, params) => pool.query(text, params),
+  connect: () => pool.connect(),
   pool,
 };

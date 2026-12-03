@@ -1,11 +1,18 @@
 const { query } = require('../config/database');
 
+function wrapDbError(prefix, error) {
+  const wrapped = new Error(`${prefix}: ${error.message}`);
+  wrapped.code = error.code;
+  wrapped.syscall = error.syscall;
+  return wrapped;
+}
+
 class Pro {
   // Get pro profile by user ID
   static async getProProfile(userId) {
     try {
       const result = await query(
-        'SELECT user_id, business_name, license_number, certificate_of_insurance, business_registration, verified, rating, completed_jobs FROM pros WHERE user_id = $1',
+        'SELECT user_id, business_name, license_number, certificate_of_insurance, business_registration, verified, rating, completed_jobs, created_at, updated_at FROM pros WHERE user_id = $1',
         [userId]
       );
 
@@ -15,99 +22,71 @@ class Pro {
 
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Failed to get pro profile: ${error.message}`);
+      throw wrapDbError('Failed to get pro profile', error);
     }
   }
 
-  // Upsert pro profile data
-  static async upsertProProfile(userId, profileData) {
-    const { business_name, license_number, certificate_of_insurance, business_registration, verified, rating, completed_jobs } = profileData;
+  // Upsert pro profile data (ONLY business_name and license_number; preserves verification, metrics, and credentials)
+  static async upsertProProfile(userId, profileData = {}) {
+    const { business_name, license_number } = profileData;
+    const hasBusinessName = business_name !== undefined;
+    const hasLicenseNumber = license_number !== undefined;
 
-    try {
-      // Check if the pro profile already exists
-      const existingProfile = await this.getProProfile(userId);
-
-      if (existingProfile) {
-        // Update existing profile
-        const result = await query(
-          `UPDATE pros SET
-            business_name = $1,
-            license_number = $2,
-            certificate_of_insurance = $3,
-            business_registration = $4,
-            verified = $5,
-            rating = $6,
-            completed_jobs = $7,
-            updated_at = CURRENT_TIMESTAMP
-            WHERE user_id = $8 RETURNING *`,
-          [
-            business_name || null,
-            license_number || null,
-            certificate_of_insurance || null,
-            business_registration || null,
-            verified !== undefined ? verified : existingProfile.verified,
-            rating !== undefined ? rating : existingProfile.rating,
-            completed_jobs !== undefined ? completed_jobs : existingProfile.completed_jobs,
-            userId
-          ]
-        );
-
-        return result.rows[0];
-      } else {
-        // Create new profile
-        const result = await query(
-          `INSERT INTO pros
-            (user_id, business_name, license_number, certificate_of_insurance, business_registration, verified, rating, completed_jobs)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            RETURNING *`,
-          [
-            userId,
-            business_name || null,
-            license_number || null,
-            certificate_of_insurance || null,
-            business_registration || null,
-            verified !== undefined ? verified : false,
-            rating !== undefined ? rating : 0.00,
-            completed_jobs !== undefined ? completed_jobs : 0
-          ]
-        );
-
-        return result.rows[0];
-      }
-    } catch (error) {
-      throw new Error(`Failed to upsert pro profile: ${error.message}`);
-    }
-  }
-
-  // Update credential files for a pro user
-  static async updateCredentials(userId, certificateOfInsurance, businessRegistration) {
     try {
       const result = await query(
-        `UPDATE pros SET
-          certificate_of_insurance = $1,
-          business_registration = $2,
-          verified = false,
-          updated_at = CURRENT_TIMESTAMP
-          WHERE user_id = $3 RETURNING *`,
+        `INSERT INTO pros (user_id, business_name, license_number)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE SET
+           business_name = CASE WHEN $4 THEN EXCLUDED.business_name ELSE pros.business_name END,
+           license_number = CASE WHEN $5 THEN EXCLUDED.license_number ELSE pros.license_number END,
+           updated_at = CURRENT_TIMESTAMP
+         RETURNING *`,
         [
-          certificateOfInsurance || null,
-          businessRegistration || null,
-          userId
+          userId,
+          hasBusinessName ? (business_name || null) : null,
+          hasLicenseNumber ? (license_number || null) : null,
+          hasBusinessName,
+          hasLicenseNumber
         ]
       );
 
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Failed to update credentials: ${error.message}`);
+      throw wrapDbError('Failed to upsert pro profile', error);
     }
   }
 
-  // Verify pro credentials
-  static async verifyProCredentials(userId) {
+  // Upsert credential files for a pro user without overwriting sibling credential and reset verified = FALSE
+  static async updateCredentials(userId, certificateOfInsurance, businessRegistration) {
     try {
       const result = await query(
-        'UPDATE pros SET verified = true WHERE user_id = $1 RETURNING *',
-        [userId]
+        `INSERT INTO pros (user_id, certificate_of_insurance, business_registration, verified)
+         VALUES ($1, $2, $3, FALSE)
+         ON CONFLICT (user_id) DO UPDATE SET
+           certificate_of_insurance = COALESCE(EXCLUDED.certificate_of_insurance, pros.certificate_of_insurance),
+           business_registration = COALESCE(EXCLUDED.business_registration, pros.business_registration),
+           verified = FALSE,
+           updated_at = CURRENT_TIMESTAMP
+         RETURNING *`,
+        [
+          userId,
+          certificateOfInsurance || null,
+          businessRegistration || null
+        ]
+      );
+
+      return result.rows[0];
+    } catch (error) {
+      throw wrapDbError('Failed to update credentials', error);
+    }
+  }
+
+  // Verify (or unverify) pro credentials (admin only)
+  static async verifyProCredentials(userId, verified = true) {
+    try {
+      const result = await query(
+        'UPDATE pros SET verified = $2, updated_at = CURRENT_TIMESTAMP WHERE user_id = $1 RETURNING *',
+        [userId, verified]
       );
 
       if (result.rows.length === 0) {
@@ -116,7 +95,7 @@ class Pro {
 
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Failed to verify pro credentials: ${error.message}`);
+      throw wrapDbError('Failed to verify pro credentials', error);
     }
   }
 }
