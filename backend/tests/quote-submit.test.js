@@ -220,9 +220,17 @@ describe('Quote Submission API (POST /api/jobs/:jobId/quotes)', () => {
     '0o10',
     '1e2',
     'NaN',
-    'Infinity'
+    'Infinity',
+    0.001,
+    0.004,
+    '0.001',
+    21474836.48,
+    '21474836.48',
+    100000000,
+    '100000000',
+    Number.MAX_SAFE_INTEGER
   ])(
-    'should strictly reject invalid/coercible quote amount (%p) with 400 Invalid amount',
+    'should strictly reject invalid/coercible or out-of-range quote amount (%p) with 400 Invalid amount and 0 DB calls',
     async (invalidAmount) => {
       const response = await request(server)
         .post(`/api/jobs/${validJobId}/quotes`)
@@ -236,6 +244,63 @@ describe('Quote Submission API (POST /api/jobs/:jobId/quotes)', () => {
       expect(response.body.success).toBe(false);
       expect(response.body.error).toBe('Invalid amount');
       expect(db.query).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([0.01, 21474836.47])(
+    'should accept exact boundary quote amount (%p) with 201 Created',
+    async (boundaryAmount) => {
+      db.query.mockImplementation((sql) => {
+        if (sql.includes('FROM jobs j')) {
+          return Promise.resolve({
+            rows: [{
+              id: validJobId,
+              homeowner_id: validHomeownerId,
+              title: 'Boundary Test Job',
+              description: 'Boundary test scope',
+              status: 'open'
+            }]
+          });
+        }
+        if (sql.includes('FROM pros WHERE user_id')) {
+          return Promise.resolve({
+            rows: [{
+              user_id: validProId,
+              business_name: 'Denton Wash Co',
+              verified: true
+            }]
+          });
+        }
+        if (sql.includes('SELECT id FROM quotes')) {
+          return Promise.resolve({ rows: [] });
+        }
+        if (sql.includes('INSERT INTO quotes')) {
+          return Promise.resolve({
+            rows: [{
+              id: '99999999-9999-9999-9999-999999999999',
+              job_id: validJobId,
+              pro_id: validProId,
+              amount: boundaryAmount,
+              description: 'Boundary quote',
+              status: 'active',
+              submitted_at: new Date().toISOString()
+            }]
+          });
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const response = await request(server)
+        .post(`/api/jobs/${validJobId}/quotes`)
+        .set('Authorization', `Bearer ${proToken}`)
+        .send({
+          amount: boundaryAmount,
+          description: 'Boundary quote'
+        })
+        .expect(201);
+
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.amount).toBe(boundaryAmount);
     }
   );
 

@@ -2,6 +2,7 @@
 
 const Job = require('../models/job');
 const {
+  PG_MAX_INT4,
   isValidUuid,
   parseStrictPositiveNumber,
   parseOptionalTipCents,
@@ -201,14 +202,20 @@ class JobController {
         });
       }
 
-      // Validate optional budget
+      // Validate optional budget within [1, PG_MAX_INT4] cents ($0.01 .. $21,474,836.47)
       let parsedBudget = budget;
       if (budget !== undefined && budget !== null) {
         parsedBudget = parseStrictPositiveNumber(budget);
-        if (parsedBudget === null) {
+        const budgetCents = parsedBudget === null ? null : Math.round(parsedBudget * 100);
+        if (
+          parsedBudget === null ||
+          !Number.isSafeInteger(budgetCents) ||
+          budgetCents < 1 ||
+          budgetCents > PG_MAX_INT4
+        ) {
           return res.status(400).json({
             success: false,
-            message: 'Budget must be a valid positive number'
+            message: 'Budget must be between $0.01 and $21,474,836.47'
           });
         }
       }
@@ -318,10 +325,16 @@ class JobController {
           updatePayload.budget = null;
         } else {
           const parsedBudget = parseStrictPositiveNumber(budget);
-          if (parsedBudget === null) {
+          const budgetCents = parsedBudget === null ? null : Math.round(parsedBudget * 100);
+          if (
+            parsedBudget === null ||
+            !Number.isSafeInteger(budgetCents) ||
+            budgetCents < 1 ||
+            budgetCents > PG_MAX_INT4
+          ) {
             return res.status(400).json({
               success: false,
-              message: 'Budget must be a valid positive number'
+              message: 'Budget must be between $0.01 and $21,474,836.47'
             });
           }
           updatePayload.budget = parsedBudget;

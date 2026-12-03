@@ -160,8 +160,8 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
       expect(db.query).not.toHaveBeenCalled();
     });
 
-    it.each([true, false, [], [100], '', '   ', 0, -50])(
-      'should reject non-numeric/coercible or non-positive budget (%p) with 400',
+    it.each([true, false, [], [100], '', '   ', 0, -50, 0.001, 0.004, 21474836.48, 100000000, Number.MAX_SAFE_INTEGER])(
+      'should reject non-numeric/coercible, sub-cent, or out-of-range budget (%p) with 400',
       async (invalidBudget) => {
         const res = await request(server)
           .post('/api/jobs')
@@ -177,6 +177,38 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
         expect(res.body.success).toBe(false);
         expect(res.body.message).toMatch(/Budget/i);
         expect(db.query).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([0.01, 21474836.47])(
+      'should accept exact boundary budget (%p) on POST /api/jobs with 201',
+      async (boundaryBudget) => {
+        db.query.mockResolvedValueOnce({
+          rows: [{
+            id: jobId,
+            homeowner_id: homeownerId,
+            service_id: serviceId,
+            title: 'Boundary Budget Job',
+            description: 'Valid boundary budget',
+            budget: boundaryBudget,
+            location: null,
+            status: 'open'
+          }]
+        });
+
+        const res = await request(server)
+          .post('/api/jobs')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({
+            service_id: serviceId,
+            title: 'Boundary Budget Job',
+            description: 'Valid boundary budget',
+            budget: boundaryBudget
+          })
+          .expect(201);
+
+        expect(res.body.success).toBe(true);
+        expect(res.body.data.budget).toBe(boundaryBudget);
       }
     );
   });
@@ -442,8 +474,8 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
       });
     });
 
-    it.each([true, false, [], [100], '', '   ', 0, -25])(
-      'should reject non-numeric/coercible or non-positive budget (%p) on PUT with 400',
+    it.each([true, false, [], [100], '', '   ', 0, -25, 0.001, 0.004, 21474836.48, 100000000, Number.MAX_SAFE_INTEGER])(
+      'should reject non-numeric/coercible, sub-cent, or out-of-range budget (%p) on PUT with 400',
       async (invalidBudget) => {
         db.query.mockResolvedValueOnce({
           rows: [{ id: jobId, homeowner_id: homeownerId, status: 'open' }]

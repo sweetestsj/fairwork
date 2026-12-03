@@ -3,7 +3,7 @@
 const Job = require('../models/job');
 const Quote = require('../models/Quote');
 const Pro = require('../models/Pro');
-const { isValidUuid, parseStrictPositiveNumber } = require('../utils/validation');
+const { isValidUuid, parseStrictPositiveNumber, PG_MAX_INT4 } = require('../utils/validation');
 
 class QuoteController {
   constructor(db) {
@@ -30,12 +30,19 @@ class QuoteController {
       const { amount, description } = req.body || {};
 
       // Validate required fields strictly (reject booleans, arrays, objects, whitespace strings, <= 0, NaN, Infinity)
+      // Also enforce [1, PG_MAX_INT4] cent bounds ($0.01 .. $21,474,836.47) so accepted quotes never brick completion or overflow NUMERIC(10,2)
       const numericAmount = parseStrictPositiveNumber(amount);
-      if (numericAmount === null) {
+      const amountCents = numericAmount === null ? null : Math.round(numericAmount * 100);
+      if (
+        numericAmount === null ||
+        !Number.isSafeInteger(amountCents) ||
+        amountCents < 1 ||
+        amountCents > PG_MAX_INT4
+      ) {
         return res.status(400).json({
           success: false,
           error: 'Invalid amount',
-          message: 'Amount is required and must be a positive number'
+          message: 'Amount must be between $0.01 and $21,474,836.47'
         });
       }
 
