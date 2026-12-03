@@ -484,4 +484,134 @@ describe('QuoteComparison (M3.4 Side-by-Side Comparison & Hire)', () => {
     expect(screen.queryByText(/pro hired successfully/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('ignores late-resolving acceptQuote after job.id prop change without leaking success banner or calling onQuoteAccepted', async () => {
+    const JOB_A: Job = { ...OPEN_JOB, id: 'job-a' };
+    const JOB_B: Job = { ...OPEN_JOB, id: 'job-b' };
+    const QUOTES_A: QuoteWithPro[] = [
+      { ...QUOTES_FIXTURE[0], id: 'quote-a1', job_id: 'job-a', business_name: 'Pro A Wash' },
+    ];
+    const QUOTES_B: QuoteWithPro[] = [
+      { ...QUOTES_FIXTURE[1], id: 'quote-b1', job_id: 'job-b', business_name: 'Pro B Clean' },
+    ];
+
+    let resolveAcceptA!: (value: AcceptQuoteResponse) => void;
+    vi.mocked(quoteService.acceptQuote).mockReturnValueOnce(
+      new Promise<AcceptQuoteResponse>((resolve) => {
+        resolveAcceptA = resolve;
+      })
+    );
+
+    const onQuoteAccepted = vi.fn();
+
+    const { rerender } = render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={JOB_A} quotes={QUOTES_A} onQuoteAccepted={onQuoteAccepted} />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(
+      within(screen.getByTestId('quote-card-quote-a1')).getByRole('button', {
+        name: /accept & hire pro/i,
+      })
+    );
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /confirm & hire pro/i })
+    );
+    expect(quoteService.acceptQuote).toHaveBeenCalledWith('quote-a1');
+
+    // Switch to Job B while Job A's acceptQuote is still in-flight
+    rerender(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={JOB_B} quotes={QUOTES_B} onQuoteAccepted={onQuoteAccepted} />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('quote-card-quote-b1')).getByRole('button', {
+        name: /accept & hire pro/i,
+      })
+    ).toBeEnabled();
+
+    await act(async () => {
+      resolveAcceptA({
+        success: true,
+        message: 'Quote accepted',
+        data: {
+          job_id: 'job-a',
+          quote_id: 'quote-a1',
+          pro_id: 'pro-10',
+          status: 'in_progress',
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(onQuoteAccepted).not.toHaveBeenCalled();
+    expect(screen.queryByText(/pro hired successfully/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/you hired pro a wash/i)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('quote-card-quote-b1')).getByRole('button', {
+        name: /accept & hire pro/i,
+      })
+    ).toBeEnabled();
+  });
+
+  it('unlocks Job B hire button immediately and ignores late-rejecting acceptQuote from Job A after job.id prop change', async () => {
+    const JOB_A: Job = { ...OPEN_JOB, id: 'job-a' };
+    const JOB_B: Job = { ...OPEN_JOB, id: 'job-b' };
+    const QUOTES_A: QuoteWithPro[] = [
+      { ...QUOTES_FIXTURE[0], id: 'quote-a1', job_id: 'job-a', business_name: 'Pro A Wash' },
+    ];
+    const QUOTES_B: QuoteWithPro[] = [
+      { ...QUOTES_FIXTURE[1], id: 'quote-b1', job_id: 'job-b', business_name: 'Pro B Clean' },
+    ];
+
+    let rejectAcceptA!: (reason?: unknown) => void;
+    vi.mocked(quoteService.acceptQuote).mockReturnValueOnce(
+      new Promise<AcceptQuoteResponse>((_resolve, reject) => {
+        rejectAcceptA = reject;
+      })
+    );
+
+    const { rerender } = render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={JOB_A} quotes={QUOTES_A} />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(
+      within(screen.getByTestId('quote-card-quote-a1')).getByRole('button', {
+        name: /accept & hire pro/i,
+      })
+    );
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /confirm & hire pro/i })
+    );
+
+    // Switch to Job B while Job A's acceptQuote is still in-flight
+    rerender(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={JOB_B} quotes={QUOTES_B} />
+      </MemoryRouter>
+    );
+
+    // Job B's Accept & Hire Pro button must NOT be stuck disabled
+    const jobBHireBtn = within(screen.getByTestId('quote-card-quote-b1')).getByRole('button', {
+      name: /accept & hire pro/i,
+    });
+    expect(jobBHireBtn).toBeEnabled();
+
+    await act(async () => {
+      rejectAcceptA({
+        response: { status: 409, data: { error: 'Job A quote expired' } },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText(/unable to accept quote/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/job a quote expired/i)).not.toBeInTheDocument();
+    expect(jobBHireBtn).toBeEnabled();
+  });
 });

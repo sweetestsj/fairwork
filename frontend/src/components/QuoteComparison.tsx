@@ -91,14 +91,29 @@ const QuoteComparison = ({
   const [confirmQuote, setConfirmQuote] = useState<QuoteWithPro | null>(null);
   const [isAccepting, setIsAccepting] = useState(false);
   const isAcceptingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const activeJobIdRef = useRef(job.id);
+  const acceptRequestIdRef = useRef(0);
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [acceptSuccess, setAcceptSuccess] = useState<string | null>(null);
 
   useEffect(() => {
-    setLocalJobStatus(job.status);
-  }, [job.status]);
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      acceptRequestIdRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
+    setLocalJobStatus(job.status);
+  }, [job.id, job.status]);
+
+  useEffect(() => {
+    activeJobIdRef.current = job.id;
+    acceptRequestIdRef.current += 1;
+    isAcceptingRef.current = false;
+    setIsAccepting(false);
     setConfirmQuote(null);
     setAcceptError(null);
     setAcceptSuccess(null);
@@ -208,27 +223,37 @@ const QuoteComparison = ({
   const handleConfirmAccept = async () => {
     if (!confirmQuote || isAccepting || isAcceptingRef.current) return;
 
+    const targetQuote = confirmQuote;
+    const targetJobId = job.id;
+    const requestId = ++acceptRequestIdRef.current;
+    const isStale = () =>
+      !isMountedRef.current ||
+      activeJobIdRef.current !== targetJobId ||
+      acceptRequestIdRef.current !== requestId;
+
     isAcceptingRef.current = true;
     setIsAccepting(true);
     setAcceptError(null);
 
     try {
-      const response = await quoteService.acceptQuote(confirmQuote.id);
+      const response = await quoteService.acceptQuote(targetQuote.id);
+      if (isStale()) return;
+
       const resultData: AcceptQuoteData = response?.data ?? {
-        job_id: job.id,
-        quote_id: confirmQuote.id,
-        pro_id: confirmQuote.pro_id,
+        job_id: targetJobId,
+        quote_id: targetQuote.id,
+        pro_id: targetQuote.pro_id,
         status: 'in_progress',
       };
 
-      const hiredName = getProDisplayName(confirmQuote);
-      const agreedPrice = formatBudget(confirmQuote.amount);
+      const hiredName = getProDisplayName(targetQuote);
+      const agreedPrice = formatBudget(targetQuote.amount);
 
       if (!isControlled) {
         setLocalJobStatus(resultData.status || 'in_progress');
         setLocalQuotes((prev) =>
           prev.map((q) => {
-            if (q.id === confirmQuote.id) {
+            if (q.id === targetQuote.id) {
               return { ...q, status: 'accepted' };
             }
             if (q.status === 'active') {
@@ -252,6 +277,7 @@ const QuoteComparison = ({
         }
       }
     } catch (err) {
+      if (isStale()) return;
       setAcceptError(
         extractApiError(
           err,
@@ -259,6 +285,7 @@ const QuoteComparison = ({
         )
       );
     } finally {
+      if (isStale()) return;
       isAcceptingRef.current = false;
       setIsAccepting(false);
     }

@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, DollarSign, Send, ShieldCheck } from 'lucide-react';
 import { quoteService } from '../services/api';
 import type { Quote } from '../types/api';
@@ -50,6 +50,25 @@ const QuoteSubmitForm = ({
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const activeJobIdRef = useRef(jobId);
+  const submitRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      submitRequestIdRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeJobIdRef.current = jobId;
+    submitRequestIdRef.current += 1;
+    isSubmittingRef.current = false;
+    setIsSubmitting(false);
+    setSubmitError(null);
+  }, [jobId]);
 
   const validateForm = (): { amount: number; description: string } | null => {
     const errors: QuoteFieldErrors = {};
@@ -105,15 +124,24 @@ const QuoteSubmitForm = ({
       return;
     }
 
+    const targetJobId = jobId;
+    const requestId = ++submitRequestIdRef.current;
+    const isStale = () =>
+      !isMountedRef.current ||
+      activeJobIdRef.current !== targetJobId ||
+      submitRequestIdRef.current !== requestId;
+
     isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
-      const response = await quoteService.submitQuote(jobId, {
+      const response = await quoteService.submitQuote(targetJobId, {
         amount: validated.amount,
         description: validated.description,
       });
+      if (isStale()) return;
       onQuoteSubmitted(response.data);
     } catch (err) {
+      if (isStale()) return;
       const status = getApiErrorStatus(err);
       if (status === 409) {
         const backendMessage = extractApiError(err, '');
@@ -145,6 +173,7 @@ const QuoteSubmitForm = ({
         });
       }
     } finally {
+      if (isStale()) return;
       isSubmittingRef.current = false;
       setIsSubmitting(false);
     }

@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JobDetail from '../components/JobDetail';
-import { AuthProvider } from '../context/AuthContext';
+import { AuthProvider, useAuth } from '../context/AuthContext';
 import { jobService, proService, quoteService, userService } from '../services/api';
 import type {
+  AcceptQuoteResponse,
   ApiItemResponse,
   ApiListResponse,
   Job,
@@ -877,5 +878,361 @@ describe('JobDetail (/jobs/:id — M3.3 & M3.4 host)', () => {
     fireEvent.click(screen.getByRole('button', { name: /try again/i }));
     expect(await screen.findByTestId('quote-comparison-section')).toBeInTheDocument();
     expect(screen.getByText('Denton Roof & Gutter Co')).toBeInTheDocument();
+  });
+
+  it('does not leak "Quote Sent Free ($0 Lead Fee)" across Pro A -> Pro B session switch or logout/login on the same job', async () => {
+    const PRO_B_USER: User = {
+      id: 'pro-2',
+      name: 'Taylor Exterior',
+      email: 'taylor@dfwpros.com',
+      role: 'pro',
+    };
+
+    localStorage.setItem('token', 'pro-a-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+    vi.mocked(proService.getVerificationStatus).mockResolvedValue({
+      message: 'OK',
+      profile: {
+        verified: true,
+        certificate_of_insurance: 'uploads/coi.pdf',
+        business_registration: 'uploads/reg.pdf',
+      },
+    });
+    vi.mocked(quoteService.getQuotesByJob)
+      .mockResolvedValueOnce({ success: true, count: 0, data: [] })
+      .mockResolvedValueOnce({ success: true, count: 1, data: [SAMPLE_QUOTES[1]] })
+      .mockResolvedValueOnce({ success: true, count: 1, data: [SAMPLE_QUOTES[1]] });
+    vi.mocked(quoteService.submitQuote).mockResolvedValueOnce({
+      success: true,
+      data: {
+        id: 'quote-pro-a-new',
+        job_id: 'job-1',
+        pro_id: 'pro-1',
+        amount: 195,
+        description: 'Pro A fresh bid on job 1.',
+        status: 'active',
+        submitted_at: '2026-11-22T09:00:00.000Z',
+      },
+    });
+
+    const SessionSwitcher = () => {
+      const { login, logout } = useAuth();
+      return (
+        <div>
+          <button type="button" onClick={() => login('pro-b-jwt', PRO_B_USER)}>
+            Switch To Pro B
+          </button>
+          <button type="button" onClick={() => logout()}>
+            Log Out Session
+          </button>
+        </div>
+      );
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/jobs/job-1']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <SessionSwitcher />
+          <Routes>
+            <Route path="/jobs/:id" element={<JobDetail />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/quoted price/i), { target: { value: '195' } });
+    fireEvent.change(screen.getByLabelText(/scope, included work & timeline/i), {
+      target: { value: 'Pro A fresh bid on job 1.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /submit free quote/i }));
+
+    expect(await screen.findByText('Quote Sent Free ($0 Lead Fee)')).toBeInTheDocument();
+
+    // Direct session switch Pro A -> Pro B on the same job
+    fireEvent.click(screen.getByRole('button', { name: 'Switch To Pro B' }));
+
+    expect(await screen.findByText(SAMPLE_QUOTES[1].description)).toBeInTheDocument();
+    expect(screen.queryByText('Quote Sent Free ($0 Lead Fee)')).not.toBeInTheDocument();
+
+    // Logout -> Pro B login on the same job
+    fireEvent.click(screen.getByRole('button', { name: 'Log Out Session' }));
+    expect(await screen.findByText(/\$0 Lead Fees for Verified DFW Pros/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch To Pro B' }));
+    expect(await screen.findByText(SAMPLE_QUOTES[1].description)).toBeInTheDocument();
+    expect(screen.queryByText('Quote Sent Free ($0 Lead Fee)')).not.toBeInTheDocument();
+  });
+
+  it('ignores late-resolving submitQuote from job-1 after navigating to job-2 without corrupting job-2 state', async () => {
+    const JOB_2: Job = {
+      ...OPEN_JOB,
+      id: 'job-2',
+      title: 'Pressure wash rear patio and walkway',
+      quote_count: 2,
+    };
+
+    localStorage.setItem('token', 'pro-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockImplementation(async (jobId: string) => ({
+      success: true,
+      data: jobId === 'job-2' ? JOB_2 : OPEN_JOB,
+    }));
+    vi.mocked(proService.getVerificationStatus).mockResolvedValue({
+      message: 'OK',
+      profile: {
+        verified: true,
+        certificate_of_insurance: 'uploads/coi.pdf',
+        business_registration: 'uploads/reg.pdf',
+      },
+    });
+    vi.mocked(quoteService.getQuotesByJob).mockResolvedValue({
+      success: true,
+      count: 0,
+      data: [],
+    });
+
+    let resolveLateSubmit!: (value: ApiItemResponse<Quote>) => void;
+    vi.mocked(quoteService.submitQuote).mockReturnValueOnce(
+      new Promise<ApiItemResponse<Quote>>((resolve) => {
+        resolveLateSubmit = resolve;
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/jobs/job-1']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <nav>
+            <Link to="/jobs/job-2">Navigate To Job 2</Link>
+          </nav>
+          <Routes>
+            <Route path="/jobs/:id" element={<JobDetail />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/quoted price/i), { target: { value: '185' } });
+    fireEvent.change(screen.getByLabelText(/scope, included work & timeline/i), {
+      target: { value: 'Job 1 in-flight bid' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /submit free quote/i }));
+    expect(quoteService.submitQuote).toHaveBeenCalledTimes(1);
+
+    // Navigate to job-2 while job-1 submitQuote is still pending
+    fireEvent.click(screen.getByRole('link', { name: 'Navigate To Job 2' }));
+
+    expect(await screen.findByRole('heading', { name: JOB_2.title })).toBeInTheDocument();
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    expect(screen.getByText('2 quotes')).toBeInTheDocument();
+
+    // Late resolution of job-1 submitQuote must NOT corrupt job-2
+    await act(async () => {
+      resolveLateSubmit({
+        success: true,
+        data: {
+          id: 'quote-job-1-late',
+          job_id: 'job-1',
+          pro_id: 'pro-1',
+          amount: 185,
+          description: 'Job 1 in-flight bid',
+          status: 'active',
+          submitted_at: '2026-11-22T09:00:00.000Z',
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    expect(screen.getByText('2 quotes')).toBeInTheDocument();
+    expect(screen.queryByText('3 quotes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Job 1 in-flight bid')).not.toBeInTheDocument();
+    expect(screen.queryByText('Quote Sent Free ($0 Lead Fee)')).not.toBeInTheDocument();
+  });
+
+  it('ignores late-resolving acceptQuote from job-a after navigating to job-b without corrupting job-b', async () => {
+    const JOB_A: Job = {
+      ...OPEN_JOB,
+      id: 'job-a',
+      title: 'Job A Gutter Cleaning',
+      status: 'open',
+    };
+    const JOB_B: Job = {
+      ...OPEN_JOB,
+      id: 'job-b',
+      title: 'Job B Window Cleaning',
+      status: 'open',
+    };
+    const QUOTES_A: QuoteWithPro[] = [
+      { ...SAMPLE_QUOTES[0], id: 'quote-a1', job_id: 'job-a', business_name: 'Pro A Roof Co' },
+    ];
+    const QUOTES_B: QuoteWithPro[] = [
+      { ...SAMPLE_QUOTES[0], id: 'quote-b1', job_id: 'job-b', business_name: 'Pro B Glass Co' },
+      { ...SAMPLE_QUOTES[1], id: 'quote-b2', job_id: 'job-b', business_name: 'Pro B2 Shine Co' },
+    ];
+
+    localStorage.setItem('token', 'owner-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: OWNER_USER });
+    vi.mocked(jobService.getJobById).mockImplementation(async (jobId: string) => ({
+      success: true,
+      data: jobId === 'job-b' ? JOB_B : JOB_A,
+    }));
+    vi.mocked(quoteService.getQuotesByJob).mockImplementation(async (jobId: string) => ({
+      success: true,
+      count: jobId === 'job-b' ? QUOTES_B.length : QUOTES_A.length,
+      data: jobId === 'job-b' ? QUOTES_B : QUOTES_A,
+    }));
+
+    let resolveLateAccept!: (value: AcceptQuoteResponse) => void;
+    vi.mocked(quoteService.acceptQuote).mockReturnValueOnce(
+      new Promise<AcceptQuoteResponse>((resolve) => {
+        resolveLateAccept = resolve;
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/jobs/job-a']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <nav>
+            <Link to="/jobs/job-b">Navigate To Job B</Link>
+          </nav>
+          <Routes>
+            <Route path="/jobs/:id" element={<JobDetail />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const cardA = await screen.findByTestId('quote-card-quote-a1');
+    fireEvent.click(within(cardA).getByRole('button', { name: /accept & hire pro/i }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /confirm & hire pro/i })
+    );
+    expect(quoteService.acceptQuote).toHaveBeenCalledWith('quote-a1');
+
+    // Navigate to job-b while acceptQuote('quote-a1') is still in-flight
+    fireEvent.click(screen.getByRole('link', { name: 'Navigate To Job B' }));
+
+    expect(await screen.findByRole('heading', { name: JOB_B.title })).toBeInTheDocument();
+    const cardB1 = await screen.findByTestId('quote-card-quote-b1');
+    expect(within(cardB1).getByRole('button', { name: /accept & hire pro/i })).toBeEnabled();
+
+    // Late resolution of job-a acceptQuote must NOT mutate job-b to in_progress or decline job-b quotes
+    await act(async () => {
+      resolveLateAccept({
+        success: true,
+        message: 'Quote accepted',
+        data: {
+          job_id: 'job-a',
+          quote_id: 'quote-a1',
+          pro_id: 'pro-1',
+          status: 'in_progress',
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('job-hired-pro-section')).not.toBeInTheDocument();
+    expect(screen.queryByText(/pro hired successfully/i)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('quote-card-quote-b1')).getByRole('button', {
+        name: /accept & hire pro/i,
+      })
+    ).toBeEnabled();
+    expect(
+      within(screen.getByTestId('quote-card-quote-b2')).getByRole('button', {
+        name: /accept & hire pro/i,
+      })
+    ).toBeEnabled();
+  });
+
+  it('ignores late-resolving submitQuote from Pro A after switching to Pro B on the same job without wiping Pro B quote', async () => {
+    const PRO_B_USER: User = {
+      id: 'pro-2',
+      name: 'Taylor Exterior',
+      email: 'taylor@dfwpros.com',
+      role: 'pro',
+    };
+
+    localStorage.setItem('token', 'pro-a-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+    vi.mocked(proService.getVerificationStatus).mockResolvedValue({
+      message: 'OK',
+      profile: {
+        verified: true,
+        certificate_of_insurance: 'uploads/coi.pdf',
+        business_registration: 'uploads/reg.pdf',
+      },
+    });
+    vi.mocked(quoteService.getQuotesByJob)
+      .mockResolvedValueOnce({ success: true, count: 0, data: [] })
+      .mockResolvedValueOnce({ success: true, count: 1, data: [SAMPLE_QUOTES[1]] });
+
+    let resolveLateProASubmit!: (value: ApiItemResponse<Quote>) => void;
+    vi.mocked(quoteService.submitQuote).mockReturnValueOnce(
+      new Promise<ApiItemResponse<Quote>>((resolve) => {
+        resolveLateProASubmit = resolve;
+      })
+    );
+
+    const SessionSwitcher = () => {
+      const { login } = useAuth();
+      return (
+        <button type="button" onClick={() => login('pro-b-jwt', PRO_B_USER)}>
+          Switch To Pro B
+        </button>
+      );
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/jobs/job-1']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <SessionSwitcher />
+          <Routes>
+            <Route path="/jobs/:id" element={<JobDetail />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/quoted price/i), { target: { value: '190' } });
+    fireEvent.change(screen.getByLabelText(/scope, included work & timeline/i), {
+      target: { value: 'Pro A in-flight bid' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /submit free quote/i }));
+    expect(quoteService.submitQuote).toHaveBeenCalledTimes(1);
+
+    // Switch session to Pro B on the same job while Pro A's submitQuote is still pending
+    fireEvent.click(screen.getByRole('button', { name: 'Switch To Pro B' }));
+
+    expect(await screen.findByText(SAMPLE_QUOTES[1].description)).toBeInTheDocument();
+    expect(screen.getByText('Quote Submitted')).toBeInTheDocument();
+
+    // Late resolution of Pro A's submitQuote must NOT wipe Pro B's existing quote
+    await act(async () => {
+      resolveLateProASubmit({
+        success: true,
+        data: {
+          id: 'quote-pro-a-late',
+          job_id: 'job-1',
+          pro_id: 'pro-1',
+          amount: 190,
+          description: 'Pro A in-flight bid',
+          status: 'active',
+          submitted_at: '2026-11-22T09:00:00.000Z',
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText(SAMPLE_QUOTES[1].description)).toBeInTheDocument();
+    expect(screen.getByText('Quote Submitted')).toBeInTheDocument();
+    expect(screen.queryByText('$0 Lead Fee — Bid Free')).not.toBeInTheDocument();
+    expect(screen.queryByText('Pro A in-flight bid')).not.toBeInTheDocument();
+    expect(screen.queryByText('Quote Sent Free ($0 Lead Fee)')).not.toBeInTheDocument();
   });
 });

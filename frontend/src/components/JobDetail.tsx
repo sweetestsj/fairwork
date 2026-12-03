@@ -62,8 +62,14 @@ const QUOTE_STATUS_META: Record<QuoteStatus, { label: string; variant: BadgeVari
   declined: { label: 'Declined', variant: 'neutral' },
 };
 
-const selectPrimaryProQuote = (quotes: QuoteWithPro[], userId: string): QuoteWithPro | null => {
-  const mine = quotes.filter((q) => q.pro_id === userId);
+const selectPrimaryProQuote = (
+  quotes: QuoteWithPro[],
+  userId: string,
+  jobId?: string
+): QuoteWithPro | null => {
+  const mine = quotes.filter(
+    (q) => q.pro_id === userId && (!q.job_id || !jobId || q.job_id === jobId)
+  );
   if (mine.length === 0) return null;
   return (
     mine.find((q) => q.status === 'accepted') ??
@@ -95,29 +101,33 @@ const JobDetail = () => {
   const [proDataError, setProDataError] = useState<string | null>(null);
   const [proDataLoadedKey, setProDataLoadedKey] = useState<string | null>(null);
   const [proReloadTick, setProReloadTick] = useState(0);
-  const [proJustSubmitted, setProJustSubmitted] = useState(false);
+  const [proJustSubmittedKey, setProJustSubmittedKey] = useState<string | null>(null);
 
-  // Mount / route cancellation guards for imperative refreshes and retries
+  // Mount / route / session cancellation guards for imperative refreshes, retries, and callbacks
   const isMountedRef = useRef(true);
   const activeJobIdRef = useRef<string | undefined>(id);
+  const activeUserIdRef = useRef<string | undefined>(user?.id);
   const refreshRequestIdRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      refreshRequestIdRef.current += 1;
     };
   }, []);
 
   useEffect(() => {
     activeJobIdRef.current = id;
+    activeUserIdRef.current = user?.id;
     refreshRequestIdRef.current += 1;
-  }, [id]);
+    setProJustSubmittedKey(null);
+  }, [id, user?.id]);
 
   // Fetch public job details by id
   useEffect(() => {
     setJob(null);
-    setProJustSubmitted(false);
+    setProJustSubmittedKey(null);
     setProQuotes([]);
     setProDataError(null);
     setProDataLoadedKey(null);
@@ -186,6 +196,9 @@ const JobDetail = () => {
   const isOtherAuthenticatedUser = !authLoading && isAuthenticated && !isPro && !isOwningHomeowner;
 
   const expectedContextKey = currentJob && user ? `${currentJob.id}:${user.id}` : null;
+  const proJustSubmitted = Boolean(
+    expectedContextKey && proJustSubmittedKey === expectedContextKey
+  );
   const isProContextPending =
     isPro && Boolean(currentJob) && (proDataLoading || proDataLoadedKey !== expectedContextKey);
   const isOwnerQuotesPending =
@@ -209,6 +222,7 @@ const JobDetail = () => {
       setVerification(EMPTY_VERIFICATION);
       setProDataLoading(false);
       setProDataLoadedKey(null);
+      setProJustSubmittedKey(null);
       return;
     }
 
@@ -325,6 +339,7 @@ const JobDetail = () => {
     if (
       !isMountedRef.current ||
       activeJobIdRef.current !== targetJobId ||
+      (activeUserIdRef.current ?? null) !== targetUserId ||
       refreshRequestIdRef.current !== requestId
     ) {
       return;
@@ -362,6 +377,7 @@ const JobDetail = () => {
       if (
         !isMountedRef.current ||
         activeJobIdRef.current !== targetJobId ||
+        (activeUserIdRef.current ?? null) !== targetUserId ||
         refreshRequestIdRef.current !== requestId
       ) {
         return;
@@ -374,6 +390,7 @@ const JobDetail = () => {
       if (
         !isMountedRef.current ||
         activeJobIdRef.current !== targetJobId ||
+        (activeUserIdRef.current ?? null) !== targetUserId ||
         refreshRequestIdRef.current !== requestId
       ) {
         return;
@@ -386,6 +403,7 @@ const JobDetail = () => {
       if (
         isMountedRef.current &&
         activeJobIdRef.current === targetJobId &&
+        (activeUserIdRef.current ?? null) === targetUserId &&
         refreshRequestIdRef.current === requestId
       ) {
         setOwnerQuotesLoading(false);
@@ -394,10 +412,25 @@ const JobDetail = () => {
   }, [id, isOwningHomeowner, user?.id]);
 
   const handleQuoteSubmitted = useCallback((createdQuote: Quote) => {
+    if (!isMountedRef.current || !createdQuote) {
+      return;
+    }
+    const targetJobId = activeJobIdRef.current;
+    const targetUserId = activeUserIdRef.current;
+    if (!targetJobId || !targetUserId) {
+      return;
+    }
+    if (createdQuote.job_id && createdQuote.job_id !== targetJobId) {
+      return;
+    }
+    if (createdQuote.pro_id && createdQuote.pro_id !== targetUserId) {
+      return;
+    }
+
     setProQuotes([createdQuote]);
-    setProJustSubmitted(true);
+    setProJustSubmittedKey(`${targetJobId}:${targetUserId}`);
     setJob((prev) =>
-      prev
+      prev && prev.id === targetJobId && (!createdQuote.job_id || prev.id === createdQuote.job_id)
         ? {
             ...prev,
             quote_count: toFiniteNumber(prev.quote_count, 0) + 1,
@@ -408,9 +441,13 @@ const JobDetail = () => {
 
   const handleQuoteAccepted = useCallback(
     async (result: AcceptQuoteData) => {
+      if (!isMountedRef.current || !result || activeJobIdRef.current !== result.job_id) {
+        return;
+      }
+
       // Immediately reflect accepted state in UI, then refresh canonical data if available
       setJob((prev) =>
-        prev
+        prev && prev.id === result.job_id
           ? {
               ...prev,
               status: result.status || 'in_progress',
@@ -421,6 +458,9 @@ const JobDetail = () => {
       );
       setOwnerQuotes((prev) =>
         prev.map((q) => {
+          if (q.job_id && q.job_id !== result.job_id) {
+            return q;
+          }
           if (q.id === result.quote_id) {
             return { ...q, status: 'accepted' };
           }
@@ -437,16 +477,17 @@ const JobDetail = () => {
   );
 
   const myProQuote = useMemo(() => {
-    if (!user) return null;
-    return selectPrimaryProQuote(proQuotes, user.id);
-  }, [proQuotes, user]);
+    if (!user || !currentJob) return null;
+    return selectPrimaryProQuote(proQuotes, user.id, currentJob.id);
+  }, [currentJob, proQuotes, user]);
 
   const acceptedQuote = useMemo(() => {
     if (!currentJob) return null;
+    const matchingQuotes = ownerQuotes.filter((q) => !q.job_id || q.job_id === currentJob.id);
     return (
-      ownerQuotes.find((q) => q.status === 'accepted') ??
+      matchingQuotes.find((q) => q.status === 'accepted') ??
       (currentJob.accepted_quote_id
-        ? ownerQuotes.find((q) => q.id === currentJob.accepted_quote_id)
+        ? matchingQuotes.find((q) => q.id === currentJob.accepted_quote_id)
         : undefined) ??
       null
     );
@@ -830,6 +871,7 @@ const JobDetail = () => {
           </Card>
         ) : (
           <QuoteSubmitForm
+            key={expectedContextKey ?? currentJob.id}
             jobId={currentJob.id}
             jobTitle={currentJob.title}
             jobBudget={currentJob.budget}
