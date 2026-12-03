@@ -323,10 +323,13 @@ describe('Quote Listing, Pro Quotes & Acceptance API', () => {
 
       expect(db.connect).toHaveBeenCalledTimes(1);
       expect(executedSql[0].sql).toBe('BEGIN');
-      expect(executedSql.some((q) => /UPDATE quotes SET status = 'accepted' WHERE id = \$1/i.test(q.sql))).toBe(true);
-      expect(executedSql.some((q) => /UPDATE quotes SET status = 'declined' WHERE job_id = \$1 AND id <> \$2/i.test(q.sql))).toBe(true);
-      const jobUpdate = executedSql.find((q) => /UPDATE jobs SET status = 'in_progress'/i.test(q.sql));
-      expect(jobUpdate).toBeDefined();
+      const jobUpdateIdx = executedSql.findIndex((q) => /UPDATE jobs SET status = 'in_progress'/i.test(q.sql));
+      const acceptQuoteIdx = executedSql.findIndex((q) => /UPDATE quotes SET status = 'accepted' WHERE id = \$1/i.test(q.sql));
+      const declineQuotesIdx = executedSql.findIndex((q) => /UPDATE quotes SET status = 'declined' WHERE job_id = \$1 AND id <> \$2/i.test(q.sql));
+      expect(jobUpdateIdx).toBeGreaterThan(0);
+      expect(acceptQuoteIdx).toBeGreaterThan(jobUpdateIdx);
+      expect(declineQuotesIdx).toBeGreaterThan(jobUpdateIdx);
+      const jobUpdate = executedSql[jobUpdateIdx];
       expect(jobUpdate.sql).toMatch(/accepted_quote_id = \$2, assigned_pro_id = \$3/i);
       expect(jobUpdate.sql).toMatch(/WHERE id = \$1 AND status = 'open'/i);
       expect(jobUpdate.params).toEqual([validJobId, validQuoteId, proId]);
@@ -335,7 +338,9 @@ describe('Quote Listing, Pro Quotes & Acceptance API', () => {
     });
 
     it('should return 409 Conflict and roll back when concurrent UPDATE jobs affects 0 rows', async () => {
+      const executedSql = [];
       const mockClient = createMockClient(async (sql) => {
+        executedSql.push(sql.replace(/\s+/g, ' ').trim());
         if (sql.includes('FROM quotes q')) {
           return { rows: [{ id: validQuoteId, job_id: validJobId, pro_id: proId, status: 'active' }] };
         }
@@ -356,6 +361,7 @@ describe('Quote Listing, Pro Quotes & Acceptance API', () => {
 
       expect(response.body.success).toBe(false);
       expect(response.body.error).toBe('Job conflict');
+      expect(executedSql.some((s) => s.startsWith('UPDATE quotes'))).toBe(false);
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalledTimes(1);
     });

@@ -374,21 +374,8 @@ class QuoteController {
         });
       }
 
-      // Atomically accept selected quote, decline sibling quotes, and move job to in_progress
-      await client.query(
-        `UPDATE quotes
-         SET status = 'accepted'
-         WHERE id = $1`,
-        [quoteId]
-      );
-
-      await client.query(
-        `UPDATE quotes
-         SET status = 'declined'
-         WHERE job_id = $1 AND id <> $2`,
-        [quote.job_id, quoteId]
-      );
-
+      // Atomically lock and transition job open -> in_progress first to avoid PG 40P01 deadlocks
+      // under concurrent quote accepts for the same job, then accept chosen quote and decline siblings
       const jobUpdateResult = await client.query(
         `UPDATE jobs
          SET status = 'in_progress', accepted_quote_id = $2, assigned_pro_id = $3, updated_at = CURRENT_TIMESTAMP
@@ -404,6 +391,20 @@ class QuoteController {
           message: 'Job is no longer open and cannot accept a quote'
         });
       }
+
+      await client.query(
+        `UPDATE quotes
+         SET status = 'accepted'
+         WHERE id = $1`,
+        [quoteId]
+      );
+
+      await client.query(
+        `UPDATE quotes
+         SET status = 'declined'
+         WHERE job_id = $1 AND id <> $2`,
+        [quote.job_id, quoteId]
+      );
 
       await client.query('COMMIT');
 

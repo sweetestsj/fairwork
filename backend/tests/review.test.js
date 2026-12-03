@@ -244,33 +244,40 @@ describe('Verified Reviews & Pro Merit API (M4.2)', () => {
       expect(mockClient.release).toHaveBeenCalledTimes(1);
     });
 
-    it('should reject review when job is completed but paid_at is null (Strict Verified Review Gate)', async () => {
-      const mockClient = createMockClient(async (sql) => {
-        if (sql.includes('FROM jobs')) {
-          return {
-            rows: [{
-              id: validJobId,
-              homeowner_id: homeownerId,
-              status: 'completed',
-              paid_at: null,
-              assigned_pro_id: proId
-            }]
-          };
-        }
-        return { rows: [] };
-      });
-      db.connect.mockResolvedValueOnce(mockClient);
+    it.each([
+      { label: 'null', paidAt: null },
+      { label: 'empty string', paidAt: '' },
+      { label: 'whitespace string', paidAt: '   ' }
+    ])(
+      'should reject review when job is completed but paid_at is $label (Strict Verified Review Gate)',
+      async ({ paidAt }) => {
+        const mockClient = createMockClient(async (sql) => {
+          if (sql.includes('FROM jobs')) {
+            return {
+              rows: [{
+                id: validJobId,
+                homeowner_id: homeownerId,
+                status: 'completed',
+                paid_at: paidAt,
+                assigned_pro_id: proId
+              }]
+            };
+          }
+          return { rows: [] };
+        });
+        db.connect.mockResolvedValueOnce(mockClient);
 
-      const res = await request(server)
-        .post(`/api/jobs/${validJobId}/reviews`)
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({ rating: 5, comment: 'Unpaid job review attempt' })
-        .expect(400);
+        const res = await request(server)
+          .post(`/api/jobs/${validJobId}/reviews`)
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({ rating: 5, comment: 'Unpaid job review attempt' })
+          .expect(400);
 
-      expect(res.body.message).toBe('Reviews can only be submitted for completed and paid jobs');
-      expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
-      expect(mockClient.release).toHaveBeenCalledTimes(1);
-    });
+        expect(res.body.message).toBe('Reviews can only be submitted for completed and paid jobs');
+        expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+        expect(mockClient.release).toHaveBeenCalledTimes(1);
+      }
+    );
 
     it.each(['open', 'in_progress', 'cancelled'])(
       'should reject review when job status is %s',

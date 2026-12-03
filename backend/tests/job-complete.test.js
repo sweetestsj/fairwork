@@ -308,7 +308,17 @@ describe('Job Completion & Settlement API (POST /api/jobs/:id/complete)', () => 
     { label: 'boolean tip_cents', body: { tip_cents: true } },
     { label: 'array tip_cents', body: { tip_cents: [500] } },
     { label: 'null tip_cents', body: { tip_cents: null } },
+    { label: 'PG INT4 overflow tip_cents (2147483648)', body: { tip_cents: 2147483648 } },
+    { label: 'MAX_SAFE_INTEGER tip_cents', body: { tip_cents: Number.MAX_SAFE_INTEGER } },
     { label: 'negative tip_amount', body: { tip_amount: -5 } },
+    { label: 'PG INT4 overflow tip_amount (21474836.48)', body: { tip_amount: 21474836.48 } },
+    { label: 'negative zero string tip_amount (-0)', body: { tip_amount: '-0' } },
+    { label: 'negative zero decimal string tip_amount (-0.00)', body: { tip_amount: '-0.00' } },
+    { label: 'plus-signed string tip_amount (+10)', body: { tip_amount: '+10' } },
+    { label: 'hex string tip_amount (0x10)', body: { tip_amount: '0x10' } },
+    { label: 'binary string tip_amount (0b10)', body: { tip_amount: '0b10' } },
+    { label: 'octal string tip_amount (0o10)', body: { tip_amount: '0o10' } },
+    { label: 'scientific notation string tip_amount (1e2)', body: { tip_amount: '1e2' } },
     { label: 'boolean tip_amount', body: { tip_amount: false } },
     { label: 'array tip_amount', body: { tip_amount: [10] } },
     { label: 'object tip_amount', body: { tip_amount: {} } },
@@ -327,6 +337,117 @@ describe('Job Completion & Settlement API (POST /api/jobs/:id/complete)', () => 
     expect(res.body.success).toBe(false);
     expect(res.body.error).toBe('Invalid tip');
     expect(db.connect).not.toHaveBeenCalled();
+  });
+
+  it('should reject post-addition PG INT4 overflow (tip_cents=2147483647 on $100.00 job) with 400, ROLLBACK, and zero UPDATE jobs', async () => {
+    const executedSql = [];
+    const mockClient = createMockClient(async (sql) => {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      executedSql.push(normalized);
+      if (normalized.startsWith('SELECT') && normalized.includes('FROM jobs')) {
+        return {
+          rows: [{
+            id: validJobId,
+            homeowner_id: homeownerId,
+            status: 'in_progress',
+            accepted_quote_id: validQuoteId,
+            assigned_pro_id: proId
+          }]
+        };
+      }
+      if (normalized.startsWith('SELECT') && normalized.includes('FROM quotes')) {
+        return {
+          rows: [{ id: validQuoteId, job_id: validJobId, pro_id: proId, amount: '100.00', status: 'accepted' }]
+        };
+      }
+      return { rows: [] };
+    });
+    db.connect.mockResolvedValueOnce(mockClient);
+
+    const res = await request(server)
+      .post(`/api/jobs/${validJobId}/complete`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ tip_cents: 2147483647 })
+      .expect(400);
+
+    expect(res.body.success).toBe(false);
+    expect(executedSql.some((s) => s.startsWith('UPDATE jobs'))).toBe(false);
+    expect(executedSql.some((s) => s.startsWith('UPDATE pros'))).toBe(false);
+    expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('should normalize tip_cents: -0 to +0 in both HTTP completion and validation helpers', async () => {
+    const {
+      PG_MAX_INT4,
+      parseStrictNonNegativeNumber,
+      parseOptionalTipCents,
+      calculateSettlement
+    } = require('../utils/validation');
+
+    expect(PG_MAX_INT4).toBe(2147483647);
+    expect(Object.is(parseStrictNonNegativeNumber(-0), 0)).toBe(true);
+    expect(Object.is(parseOptionalTipCents({ tip_cents: -0 }).tipCents, 0)).toBe(true);
+    expect(Object.is(parseOptionalTipCents({ tip_amount: -0 }).tipCents, 0)).toBe(true);
+    const directSettlement = calculateSettlement('100.00', -0);
+    expect(directSettlement).not.toBeNull();
+    expect(Object.is(directSettlement.tip_cents, 0)).toBe(true);
+    expect(calculateSettlement('100.00', PG_MAX_INT4)).toBeNull();
+    expect(calculateSettlement('100.00', Number.MAX_SAFE_INTEGER)).toBeNull();
+
+    const paidAt = '2026-12-03T02:33:00.000Z';
+    const mockClient = createMockClient(async (sql, params) => {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      if (normalized.startsWith('SELECT') && normalized.includes('FROM jobs')) {
+        return {
+          rows: [{
+            id: validJobId,
+            homeowner_id: homeownerId,
+            status: 'in_progress',
+            accepted_quote_id: validQuoteId,
+            assigned_pro_id: proId
+          }]
+        };
+      }
+      if (normalized.startsWith('SELECT') && normalized.includes('FROM quotes')) {
+        return {
+          rows: [{ id: validQuoteId, job_id: validJobId, pro_id: proId, amount: '100.00', status: 'accepted' }]
+        };
+      }
+      if (normalized.startsWith('UPDATE jobs')) {
+        // Verify parameter passed to SQL is +0, never -0
+        expect(Object.is(params[5], 0)).toBe(true);
+        return {
+          rowCount: 1,
+          rows: [{
+            id: validJobId,
+            status: 'completed',
+            accepted_quote_id: params[1],
+            assigned_pro_id: params[2],
+            agreed_amount_cents: params[3],
+            platform_fee_cents: params[4],
+            tip_cents: params[5],
+            pro_payout_cents: params[6],
+            total_charged_cents: params[7],
+            completed_at: paidAt,
+            paid_at: paidAt
+          }]
+        };
+      }
+      return { rowCount: 1, rows: [] };
+    });
+    db.connect.mockResolvedValueOnce(mockClient);
+
+    // Send raw JSON string containing -0 so JSON.parse yields genuine -0 in req.body.tip_cents
+    const res = await request(server)
+      .post(`/api/jobs/${validJobId}/complete`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Content-Type', 'application/json')
+      .send('{"tip_cents": -0}')
+      .expect(200);
+
+    expect(Object.is(res.body.settlement.tip_cents, 0)).toBe(true);
+    expect(mockClient.release).toHaveBeenCalledTimes(1);
   });
 
   it('should return 409 Conflict on double completion without incrementing pros.completed_jobs', async () => {

@@ -203,7 +203,25 @@ describe('Quote Submission API (POST /api/jobs/:jobId/quotes)', () => {
     expect(response.body.error).toBe('Invalid amount');
   });
 
-  it.each([true, false, [], [150], {}, null, '', '   ', 0, 'NaN', 'Infinity'])(
+  it.each([
+    true,
+    false,
+    [],
+    [150],
+    {},
+    null,
+    '',
+    '   ',
+    0,
+    '-0',
+    '+10',
+    '0x10',
+    '0b10',
+    '0o10',
+    '1e2',
+    'NaN',
+    'Infinity'
+  ])(
     'should strictly reject invalid/coercible quote amount (%p) with 400 Invalid amount',
     async (invalidAmount) => {
       const response = await request(server)

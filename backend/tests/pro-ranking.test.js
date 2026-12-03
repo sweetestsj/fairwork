@@ -220,6 +220,47 @@ describe('Merit-Ranked Pro Directory & Public Pro Profile API (M5.1 / M4.4)', ()
         .expect(200);
     });
 
+    it('should combine all 4 filters (?category, ?service, ?verified, ?q) with exact $1..$3 parameterization', async () => {
+      db.query.mockImplementationOnce(async (sql, params) => {
+        const normalized = sql.replace(/\s+/g, ' ').trim();
+        expect(normalized).toMatch(/s\.category ILIKE \$1/i);
+        expect(normalized).toMatch(/s\.name ILIKE \$2/i);
+        expect(normalized).toMatch(/p\.verified = TRUE/i);
+        expect(normalized).toMatch(/COALESCE\(p\.business_name, ''\) ILIKE \$3/i);
+        expect(normalized).toMatch(/COALESCE\(u\.name, ''\) ILIKE \$3/i);
+        expect(normalized).not.toMatch(/\$4/);
+        expect(normalized).toMatch(
+          /ORDER BY p\.verified DESC, p\.rating DESC, p\.completed_jobs DESC, p\.created_at ASC$/i
+        );
+        expect(params).toEqual(['%Exterior Cleaning%', '%Pressure Washing%', '%Denton%']);
+        return { rows: [] };
+      });
+
+      const res = await request(server)
+        .get('/api/pros?category=Exterior%20Cleaning&service=Pressure%20Washing&verified=true&q=Denton')
+        .expect(200);
+
+      expect(res.body).toEqual({ success: true, count: 0, data: [] });
+    });
+
+    it.each([
+      { label: 'verified[toString]=foo', qs: 'verified[toString]=foo' },
+      { label: 'verified[valueOf]=foo', qs: 'verified[valueOf]=foo' },
+      { label: 'category[toString]=foo', qs: 'category[toString]=foo' },
+      { label: 'service[toString]=foo', qs: 'service[toString]=foo' },
+      { label: 'q[toString]=foo', qs: 'q[toString]=foo' },
+      { label: 'repeated verified array', qs: 'verified=true&verified=false' },
+      { label: 'repeated category array', qs: 'category=a&category=b' }
+    ])('should reject qs parameter smuggling ($label) with 400 and 0 DB calls', async ({ qs }) => {
+      const res = await request(server)
+        .get(`/api/pros?${qs}`)
+        .expect(400);
+
+      expect(res.body.success).toBe(false);
+      expect(res.body.error).toBe('Invalid filter');
+      expect(db.query).not.toHaveBeenCalled();
+    });
+
     it('should return 503 when DB throws ENOTFOUND', async () => {
       const netErr = new Error('getaddrinfo ENOTFOUND postgres');
       netErr.code = 'ENOTFOUND';

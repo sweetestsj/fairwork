@@ -92,7 +92,11 @@ class ReviewController {
       }
 
       // Strict Verified Review Gate: job MUST be completed AND paid
-      if (job.status !== 'completed' || job.paid_at === null || job.paid_at === undefined) {
+      if (
+        job.status !== 'completed' ||
+        !job.paid_at ||
+        (typeof job.paid_at === 'string' && job.paid_at.trim() === '')
+      ) {
         await client.query('ROLLBACK');
         return res.status(400).json({
           success: false,

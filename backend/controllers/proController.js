@@ -264,30 +264,66 @@ const listPublicPros = async (req, res) => {
     const queryParams = (req && req.query) || {};
     const filters = {};
 
-    if (typeof queryParams.category === 'string' && queryParams.category.trim() !== '') {
-      filters.category = queryParams.category.trim();
+    if (queryParams.category !== undefined) {
+      if (typeof queryParams.category !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid filter',
+          message: 'category query parameter must be a string'
+        });
+      }
+      if (queryParams.category.trim() !== '') {
+        filters.category = queryParams.category.trim();
+      }
     }
 
-    if (typeof queryParams.service === 'string' && queryParams.service.trim() !== '') {
-      filters.service = queryParams.service.trim();
+    if (queryParams.service !== undefined) {
+      if (typeof queryParams.service !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid filter',
+          message: 'service query parameter must be a string'
+        });
+      }
+      if (queryParams.service.trim() !== '') {
+        filters.service = queryParams.service.trim();
+      }
     }
 
-    if (typeof queryParams.q === 'string' && queryParams.q.trim() !== '') {
-      filters.q = queryParams.q.trim();
+    if (queryParams.q !== undefined) {
+      if (typeof queryParams.q !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid filter',
+          message: 'q query parameter must be a string'
+        });
+      }
+      if (queryParams.q.trim() !== '') {
+        filters.q = queryParams.q.trim();
+      }
     }
 
-    if (queryParams.verified !== undefined && queryParams.verified !== '') {
-      const normalizedVerified = String(queryParams.verified).trim().toLowerCase();
-      if (normalizedVerified === 'true') {
-        filters.verified = true;
-      } else if (normalizedVerified === 'false') {
-        filters.verified = false;
-      } else {
+    if (queryParams.verified !== undefined) {
+      if (typeof queryParams.verified !== 'string') {
         return res.status(400).json({
           success: false,
           error: 'Invalid filter',
           message: 'verified query parameter must be true or false'
         });
+      }
+      const normalizedVerified = queryParams.verified.trim().toLowerCase();
+      if (normalizedVerified !== '') {
+        if (normalizedVerified === 'true') {
+          filters.verified = true;
+        } else if (normalizedVerified === 'false') {
+          filters.verified = false;
+        } else {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid filter',
+            message: 'verified query parameter must be true or false'
+          });
+        }
       }
     }
 

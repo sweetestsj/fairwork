@@ -549,8 +549,8 @@ class JobController {
         await client.query('ROLLBACK');
         return res.status(400).json({
           success: false,
-          error: 'Invalid quote amount',
-          message: 'Accepted quote has an invalid amount'
+          error: 'Invalid settlement amount',
+          message: 'Settlement total or quote amount is invalid or exceeds supported range'
         });
       }
 
