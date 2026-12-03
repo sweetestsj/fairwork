@@ -12,6 +12,8 @@ import LoginForm from './components/LoginForm';
 import RegisterForm from './components/RegisterForm';
 import Profile from './components/Profile';
 import PostJobForm from './components/PostJobForm';
+import ProsDirectory from './components/ProsDirectory';
+import ProProfile from './components/ProProfile';
 import { SkeletonCard } from './components/ui';
 import './App.css';
 
@@ -43,6 +45,8 @@ function AppShell() {
           <Route path="/" element={<Home />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/services" element={<ServicesList />} />
+          <Route path="/pros" element={<ProsDirectory />} />
+          <Route path="/pros/:id" element={<ProProfile />} />
           <Route path="/jobs" element={<JobsList />} />
           <Route
             path="/jobs/new"
@@ -77,6 +81,9 @@ function AppShell() {
             <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-slate-600">
               <Link to="/services" className="hover:text-slate-900">
                 Services
+              </Link>
+              <Link to="/pros" className="hover:text-slate-900">
+                Find Pros
               </Link>
               <Link to="/jobs" className="hover:text-slate-900">
                 Open Jobs

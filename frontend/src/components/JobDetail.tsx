@@ -18,6 +18,8 @@ import { useAuth } from '../context/AuthContext';
 import { jobService, proService, quoteService } from '../services/api';
 import type {
   AcceptQuoteData,
+  CompleteJobResponse,
+  CreateReviewResponse,
   Job,
   Quote,
   QuoteStatus,
@@ -31,6 +33,7 @@ import {
   toFiniteNumber,
 } from '../utils/apiError';
 import { formatBudget, formatLocation } from '../utils/formatLocation';
+import JobCompletionPanel from './JobCompletionPanel';
 import QuoteComparison from './QuoteComparison';
 import QuoteSubmitForm from './QuoteSubmitForm';
 import {
@@ -470,6 +473,61 @@ const JobDetail = () => {
           return q;
         })
       );
+
+      await refreshJobAndQuotes();
+    },
+    [refreshJobAndQuotes]
+  );
+
+  const handleJobCompleted = useCallback(
+    async (result: CompleteJobResponse) => {
+      if (!isMountedRef.current || !result?.data || activeJobIdRef.current !== result.data.id) {
+        return;
+      }
+
+      setJob((prev) =>
+        prev && prev.id === result.data.id
+          ? {
+              ...prev,
+              ...result.data,
+              status: 'completed',
+              agreed_amount_cents:
+                result.settlement?.agreed_amount_cents ?? result.data.agreed_amount_cents,
+              platform_fee_cents:
+                result.settlement?.platform_fee_cents ?? result.data.platform_fee_cents,
+              tip_cents: result.settlement?.tip_cents ?? result.data.tip_cents,
+              pro_payout_cents: result.settlement?.pro_payout_cents ?? result.data.pro_payout_cents,
+              total_charged_cents:
+                result.settlement?.total_charged_cents ?? result.data.total_charged_cents,
+              paid_at: result.settlement?.paid_at ?? result.data.paid_at,
+            }
+          : prev
+      );
+
+      await refreshJobAndQuotes();
+    },
+    [refreshJobAndQuotes]
+  );
+
+  const handleReviewSubmitted = useCallback(
+    async (result: CreateReviewResponse) => {
+      if (!isMountedRef.current || !result?.data || activeJobIdRef.current !== result.data.job_id) {
+        return;
+      }
+
+      if (result.pro_metrics) {
+        setOwnerQuotes((prev) =>
+          prev.map((q) =>
+            q.pro_id === result.pro_metrics.pro_id
+              ? {
+                  ...q,
+                  rating: result.pro_metrics.rating,
+                  completed_jobs: result.pro_metrics.completed_jobs,
+                }
+              : q
+          )
+        );
+      }
 
       await refreshJobAndQuotes();
     },
@@ -967,11 +1025,18 @@ const JobDetail = () => {
                     Pay only when work is completed and approved — transparent 6% platform fee ($3
                     minimum) and 100% of any tip goes directly to your Pro.
                   </div>
-
-                  {/* Wave 3 M3B hook: mount <JobCompletionReview job={currentJob} acceptedQuote={acceptedQuote} onJobUpdated={refreshJobAndQuotes} /> here */}
                 </CardContent>
               </Card>
             </section>
+          )}
+
+          {(currentJob.status === 'in_progress' || currentJob.status === 'completed') && (
+            <JobCompletionPanel
+              job={currentJob}
+              acceptedQuote={acceptedQuote}
+              onJobCompleted={handleJobCompleted}
+              onReviewSubmitted={handleReviewSubmitted}
+            />
           )}
 
           <QuoteComparison

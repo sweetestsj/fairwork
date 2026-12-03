@@ -208,6 +208,84 @@ export interface ProQuoteSummary {
   location?: JobLocation | string | null;
 }
 
+export interface SettlementBreakdown {
+  agreed_amount_cents: number;
+  platform_fee_cents: number;
+  tip_cents: number;
+  pro_payout_cents: number;
+  total_charged_cents: number;
+  paid_at?: string | null;
+}
+
+export interface CompleteJobPayload {
+  tip_cents?: number;
+  tip_amount?: number;
+}
+
+export interface CompleteJobResponse {
+  success: boolean;
+  message?: string;
+  data: Job;
+  settlement: SettlementBreakdown;
+}
+
+export interface Review {
+  id: string;
+  job_id: string;
+  reviewer_id?: string;
+  reviewee_id?: string;
+  job_title?: string | null;
+  service_name?: string | null;
+  reviewer_name?: string | null;
+  rating: number;
+  comment?: string | null;
+  created_at: string;
+}
+
+export interface CreateReviewPayload {
+  rating: number;
+  comment?: string;
+}
+
+export interface ProMetricsSummary {
+  pro_id: string;
+  rating: number;
+  completed_jobs: number;
+  review_count: number;
+}
+
+export interface CreateReviewResponse {
+  success: boolean;
+  data: Review;
+  pro_metrics: ProMetricsSummary;
+}
+
+export interface ProReviewsResponse {
+  success: boolean;
+  count: number;
+  average_rating: number;
+  data: Review[];
+}
+
+export interface PublicPro {
+  user_id: string;
+  name: string;
+  business_name: string | null;
+  license_number: string | null;
+  verified: boolean;
+  rating: number;
+  completed_jobs: number;
+  review_count: number;
+  created_at: string | null;
+}
+
+export interface ProsQueryParams {
+  category?: string;
+  service?: string;
+  q?: string;
+  verified?: 'true' | 'false' | boolean;
+}
+
 export interface ApiListResponse<T> {
   success: boolean;
   count: number;

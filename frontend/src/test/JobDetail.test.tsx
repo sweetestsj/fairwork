@@ -3,7 +3,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JobDetail from '../components/JobDetail';
 import { AuthProvider, useAuth } from '../context/AuthContext';
-import { jobService, proService, quoteService, userService } from '../services/api';
+import { jobService, proService, quoteService, reviewService, userService } from '../services/api';
 import type {
   AcceptQuoteResponse,
   ApiItemResponse,
@@ -41,6 +41,7 @@ vi.mock('../services/api', () => ({
     createJob: vi.fn(),
     updateJob: vi.fn(),
     cancelJob: vi.fn(),
+    completeJob: vi.fn(),
   },
   proService: {
     getMyProfile: vi.fn(),
@@ -48,12 +49,18 @@ vi.mock('../services/api', () => ({
     getVerificationStatus: vi.fn(),
     uploadCredentials: vi.fn(),
     getMyQuotes: vi.fn(),
+    listPublicPros: vi.fn(),
+    getPublicProById: vi.fn(),
   },
   quoteService: {
     getQuotesByJob: vi.fn(),
     submitQuote: vi.fn(),
     acceptQuote: vi.fn(),
     getMyQuotes: vi.fn(),
+  },
+  reviewService: {
+    createReview: vi.fn(),
+    getProReviews: vi.fn(),
   },
 }));
 
@@ -1234,5 +1241,112 @@ describe('JobDetail (/jobs/:id — M3.3 & M3.4 host)', () => {
     expect(screen.queryByText('$0 Lead Fee — Bid Free')).not.toBeInTheDocument();
     expect(screen.queryByText('Pro A in-flight bid')).not.toBeInTheDocument();
     expect(screen.queryByText('Quote Sent Free ($0 Lead Fee)')).not.toBeInTheDocument();
+  });
+
+  it('lets the owning homeowner approve completed work with tip and submit a verified review inside JobDetail', async () => {
+    localStorage.setItem('token', 'owner-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValue({
+      message: 'OK',
+      user: OWNER_USER,
+    });
+
+    const inProgressJob: Job = {
+      ...OPEN_JOB,
+      status: 'in_progress',
+      accepted_quote_id: 'quote-1',
+      assigned_pro_id: 'pro-1',
+    };
+    const completedJob: Job = {
+      ...inProgressJob,
+      status: 'completed',
+      agreed_amount_cents: 19550,
+      platform_fee_cents: 1173,
+      tip_cents: 1000,
+      pro_payout_cents: 19377,
+      total_charged_cents: 20550,
+      completed_at: '2026-11-26T14:00:00.000Z',
+      paid_at: '2026-11-26T14:00:00.000Z',
+    };
+
+    const acceptedQuotes: QuoteWithPro[] = [
+      { ...SAMPLE_QUOTES[0], status: 'accepted' },
+      { ...SAMPLE_QUOTES[1], status: 'declined' },
+    ];
+
+    vi.mocked(jobService.getJobById)
+      .mockResolvedValueOnce({ success: true, data: inProgressJob })
+      .mockResolvedValue({ success: true, data: completedJob });
+    vi.mocked(quoteService.getQuotesByJob).mockResolvedValue({
+      success: true,
+      count: acceptedQuotes.length,
+      data: acceptedQuotes,
+    });
+    vi.mocked(jobService.completeJob).mockResolvedValueOnce({
+      success: true,
+      data: completedJob,
+      settlement: {
+        agreed_amount_cents: 19550,
+        platform_fee_cents: 1173,
+        tip_cents: 1000,
+        pro_payout_cents: 19377,
+        total_charged_cents: 20550,
+        paid_at: '2026-11-26T14:00:00.000Z',
+      },
+    });
+    vi.mocked(reviewService.createReview).mockResolvedValueOnce({
+      success: true,
+      data: {
+        id: 'rev-101',
+        job_id: 'job-1',
+        reviewer_id: OWNER_USER.id,
+        reviewee_id: 'pro-1',
+        rating: 5,
+        comment: 'Cleaned every downspout thoroughly.',
+        created_at: '2026-11-26T14:05:00.000Z',
+      },
+      pro_metrics: {
+        pro_id: 'pro-1',
+        rating: 4.95,
+        completed_jobs: 13,
+        review_count: 9,
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/jobs/job-1']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/jobs/:id" element={<JobDetail />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const completionPanel = await screen.findByTestId('job-completion-panel');
+    fireEvent.click(within(completionPanel).getByRole('button', { name: '$10' }));
+    fireEvent.click(within(completionPanel).getByRole('button', { name: /approve work & pay/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /confirm & mark completed/i }));
+
+    await waitFor(() => {
+      expect(jobService.completeJob).toHaveBeenCalledWith('job-1', { tip_cents: 1000 });
+    });
+
+    expect(await screen.findByTestId('settlement-receipt')).toBeInTheDocument();
+    const reviewCard = await screen.findByTestId('verified-review-form-card');
+    fireEvent.click(within(reviewCard).getByRole('radio', { name: '5 stars' }));
+    fireEvent.change(within(reviewCard).getByLabelText(/share your experience/i), {
+      target: { value: 'Cleaned every downspout thoroughly.' },
+    });
+    fireEvent.click(within(reviewCard).getByRole('button', { name: /submit verified review/i }));
+
+    await waitFor(() => {
+      expect(reviewService.createReview).toHaveBeenCalledWith('job-1', {
+        rating: 5,
+        comment: 'Cleaned every downspout thoroughly.',
+      });
+    });
+    expect(await screen.findByTestId('review-submitted-card')).toBeInTheDocument();
   });
 });

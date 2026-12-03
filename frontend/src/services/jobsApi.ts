@@ -2,6 +2,8 @@ import { api } from './httpClient';
 import type {
   ApiItemResponse,
   ApiListResponse,
+  CompleteJobPayload,
+  CompleteJobResponse,
   CreateJobPayload,
   Job,
   JobsQueryParams,
@@ -32,7 +34,7 @@ export const jobService = {
   },
 
   getJobById: async (id: string): Promise<ApiItemResponse<Job>> => {
-    const response = await api.get<ApiItemResponse<Job>>(`/jobs/${id}`);
+    const response = await api.get<ApiItemResponse<Job>>(`/jobs/${encodeURIComponent(id)}`);
     return response.data;
   },
 
@@ -49,12 +51,23 @@ export const jobService = {
   },
 
   updateJob: async (id: string, payload: UpdateJobPayload): Promise<ApiItemResponse<Job>> => {
-    const response = await api.put<ApiItemResponse<Job>>(`/jobs/${id}`, payload);
+    const response = await api.put<ApiItemResponse<Job>>(`/jobs/${encodeURIComponent(id)}`, payload);
     return response.data;
   },
 
   cancelJob: async (id: string): Promise<ApiItemResponse<Job>> => {
-    const response = await api.delete<ApiItemResponse<Job>>(`/jobs/${id}`);
+    const response = await api.delete<ApiItemResponse<Job>>(`/jobs/${encodeURIComponent(id)}`);
+    return response.data;
+  },
+
+  completeJob: async (
+    id: string,
+    payload: CompleteJobPayload = {}
+  ): Promise<CompleteJobResponse> => {
+    const response = await api.post<CompleteJobResponse>(
+      `/jobs/${encodeURIComponent(id)}/complete`,
+      payload
+    );
     return response.data;
   },
 };
