@@ -111,7 +111,7 @@ export interface Job {
   budget?: number | string | null;
   location?: JobLocation | string | null;
   status: JobStatus;
-  quote_count?: number;
+  quote_count?: number | string | null;
   accepted_quote_id?: string | null;
   assigned_pro_id?: string | null;
   agreed_amount_cents?: number | null;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -86,17 +86,49 @@ const JobDetail = () => {
   const [ownerQuotes, setOwnerQuotes] = useState<QuoteWithPro[]>([]);
   const [ownerQuotesLoading, setOwnerQuotesLoading] = useState(false);
   const [ownerQuotesError, setOwnerQuotesError] = useState<string | null>(null);
+  const [ownerQuotesLoadedKey, setOwnerQuotesLoadedKey] = useState<string | null>(null);
 
   // Pro verification & quote state
   const [verification, setVerification] = useState<VerificationStatus>(EMPTY_VERIFICATION);
   const [proQuotes, setProQuotes] = useState<QuoteWithPro[]>([]);
   const [proDataLoading, setProDataLoading] = useState(false);
+  const [proDataError, setProDataError] = useState<string | null>(null);
+  const [proDataLoadedKey, setProDataLoadedKey] = useState<string | null>(null);
+  const [proReloadTick, setProReloadTick] = useState(0);
   const [proJustSubmitted, setProJustSubmitted] = useState(false);
+
+  // Mount / route cancellation guards for imperative refreshes and retries
+  const isMountedRef = useRef(true);
+  const activeJobIdRef = useRef<string | undefined>(id);
+  const refreshRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeJobIdRef.current = id;
+    refreshRequestIdRef.current += 1;
+  }, [id]);
 
   // Fetch public job details by id
   useEffect(() => {
+    setJob(null);
+    setProJustSubmitted(false);
+    setProQuotes([]);
+    setProDataError(null);
+    setProDataLoadedKey(null);
+    setVerification(EMPTY_VERIFICATION);
+    setProDataLoading(false);
+    setOwnerQuotes([]);
+    setOwnerQuotesError(null);
+    setOwnerQuotesLoadedKey(null);
+    setOwnerQuotesLoading(false);
+
     if (!id) {
-      setJob(null);
       setNotFound(true);
       setJobLoading(false);
       setJobError(null);
@@ -141,19 +173,29 @@ const JobDetail = () => {
     };
   }, [id, reloadTick]);
 
+  const currentJob = job && job.id === id ? job : null;
+
   const isGuest = !authLoading && (!isAuthenticated || !user);
   const isPro = !authLoading && isAuthenticated && user?.role === 'pro';
   const isOwningHomeowner =
     !authLoading &&
     isAuthenticated &&
     user?.role === 'homeowner' &&
-    Boolean(job?.homeowner_id) &&
-    job?.homeowner_id === user.id;
+    Boolean(currentJob?.homeowner_id) &&
+    currentJob?.homeowner_id === user.id;
   const isOtherAuthenticatedUser = !authLoading && isAuthenticated && !isPro && !isOwningHomeowner;
 
-  // Fetch role-gated data only after auth finishes hydrating and job is loaded
+  const expectedContextKey = currentJob && user ? `${currentJob.id}:${user.id}` : null;
+  const isProContextPending =
+    isPro && Boolean(currentJob) && (proDataLoading || proDataLoadedKey !== expectedContextKey);
+  const isOwnerQuotesPending =
+    isOwningHomeowner &&
+    Boolean(currentJob) &&
+    (ownerQuotesLoading || ownerQuotesLoadedKey !== expectedContextKey);
+
+  // Fetch role-gated data only after auth finishes hydrating and currentJob matches :id
   useEffect(() => {
-    if (authLoading || !job || !id) {
+    if (authLoading || !currentJob || !id) {
       return;
     }
 
@@ -161,17 +203,22 @@ const JobDetail = () => {
       setOwnerQuotes([]);
       setOwnerQuotesError(null);
       setOwnerQuotesLoading(false);
+      setOwnerQuotesLoadedKey(null);
       setProQuotes([]);
+      setProDataError(null);
       setVerification(EMPTY_VERIFICATION);
       setProDataLoading(false);
+      setProDataLoadedKey(null);
       return;
     }
 
     let active = true;
+    const contextKey = user ? `${currentJob.id}:${user.id}` : null;
 
     if (isPro) {
       const fetchProContext = async () => {
         setProDataLoading(true);
+        setProDataError(null);
         const [verResult, quotesResult] = await Promise.allSettled([
           proService.getVerificationStatus(),
           quoteService.getQuotesByJob(id),
@@ -179,19 +226,42 @@ const JobDetail = () => {
 
         if (!active) return;
 
+        let nextError: string | null = null;
+
         if (verResult.status === 'fulfilled' && verResult.value?.profile) {
           setVerification(verResult.value.profile);
+        } else if (
+          verResult.status === 'rejected' &&
+          getApiErrorStatus(verResult.reason) === 404
+        ) {
+          // 404 (no pros row yet) -> treat gracefully as unverified without error alert
+          setVerification(EMPTY_VERIFICATION);
+        } else if (verResult.status === 'rejected') {
+          setVerification(EMPTY_VERIFICATION);
+          nextError = extractApiError(
+            verResult.reason,
+            'Unable to check your Pro verification status. Please try again.'
+          );
         } else {
-          // 404 (no pros row yet) or unavailable -> treat safely as unverified without alert
           setVerification(EMPTY_VERIFICATION);
         }
 
         if (quotesResult.status === 'fulfilled' && Array.isArray(quotesResult.value?.data)) {
           setProQuotes(quotesResult.value.data);
+        } else if (quotesResult.status === 'rejected') {
+          setProQuotes([]);
+          if (!nextError) {
+            nextError = extractApiError(
+              quotesResult.reason,
+              'Unable to load your quote status for this job. Please try again.'
+            );
+          }
         } else {
           setProQuotes([]);
         }
 
+        setProDataError(nextError);
+        setProDataLoadedKey(contextKey);
         setProDataLoading(false);
       };
 
@@ -217,6 +287,7 @@ const JobDetail = () => {
           );
         } finally {
           if (active) {
+            setOwnerQuotesLoadedKey(contextKey);
             setOwnerQuotesLoading(false);
           }
         }
@@ -229,29 +300,98 @@ const JobDetail = () => {
     }
 
     return undefined;
-  }, [authLoading, id, isOwningHomeowner, isPro, job?.id, reloadTick]);
+  }, [
+    authLoading,
+    currentJob?.id,
+    id,
+    isOwningHomeowner,
+    isPro,
+    proReloadTick,
+    reloadTick,
+    user?.id,
+  ]);
 
   const refreshJobAndQuotes = useCallback(async () => {
     if (!id) return;
+    const targetJobId = id;
+    const targetUserId = user?.id ?? null;
+    const requestId = ++refreshRequestIdRef.current;
 
     const [jobRes, quotesRes] = await Promise.allSettled([
-      jobService.getJobById(id),
-      isOwningHomeowner || isPro ? quoteService.getQuotesByJob(id) : Promise.resolve(null),
+      jobService.getJobById(targetJobId),
+      isOwningHomeowner || isPro ? quoteService.getQuotesByJob(targetJobId) : Promise.resolve(null),
     ]);
+
+    if (
+      !isMountedRef.current ||
+      activeJobIdRef.current !== targetJobId ||
+      refreshRequestIdRef.current !== requestId
+    ) {
+      return;
+    }
 
     if (jobRes.status === 'fulfilled' && jobRes.value?.data) {
       setJob(jobRes.value.data);
     }
 
     if (quotesRes.status === 'fulfilled' && quotesRes.value && Array.isArray(quotesRes.value.data)) {
+      const contextKey = targetUserId ? `${targetJobId}:${targetUserId}` : null;
       if (isOwningHomeowner) {
         setOwnerQuotes(quotesRes.value.data);
         setOwnerQuotesError(null);
+        setOwnerQuotesLoadedKey(contextKey);
       } else if (isPro) {
         setProQuotes(quotesRes.value.data);
+        setProDataError(null);
+        setProDataLoadedKey(contextKey);
       }
     }
-  }, [id, isOwningHomeowner, isPro]);
+  }, [id, isOwningHomeowner, isPro, user?.id]);
+
+  const handleRetryOwnerQuotes = useCallback(async () => {
+    if (!id || !isOwningHomeowner) return;
+    const targetJobId = id;
+    const targetUserId = user?.id ?? null;
+    const requestId = ++refreshRequestIdRef.current;
+
+    setOwnerQuotesLoading(true);
+    setOwnerQuotesError(null);
+
+    try {
+      const response = await quoteService.getQuotesByJob(targetJobId);
+      if (
+        !isMountedRef.current ||
+        activeJobIdRef.current !== targetJobId ||
+        refreshRequestIdRef.current !== requestId
+      ) {
+        return;
+      }
+      const list = Array.isArray(response?.data) ? response.data : [];
+      setOwnerQuotes(list);
+      setOwnerQuotesError(null);
+      setOwnerQuotesLoadedKey(targetUserId ? `${targetJobId}:${targetUserId}` : null);
+    } catch (err) {
+      if (
+        !isMountedRef.current ||
+        activeJobIdRef.current !== targetJobId ||
+        refreshRequestIdRef.current !== requestId
+      ) {
+        return;
+      }
+      setOwnerQuotesError(
+        extractApiError(err, 'Unable to load quotes for this job. Please try again.')
+      );
+      setOwnerQuotesLoadedKey(targetUserId ? `${targetJobId}:${targetUserId}` : null);
+    } finally {
+      if (
+        isMountedRef.current &&
+        activeJobIdRef.current === targetJobId &&
+        refreshRequestIdRef.current === requestId
+      ) {
+        setOwnerQuotesLoading(false);
+      }
+    }
+  }, [id, isOwningHomeowner, user?.id]);
 
   const handleQuoteSubmitted = useCallback((createdQuote: Quote) => {
     setProQuotes([createdQuote]);
@@ -260,7 +400,7 @@ const JobDetail = () => {
       prev
         ? {
             ...prev,
-            quote_count: (prev.quote_count ?? 0) + 1,
+            quote_count: toFiniteNumber(prev.quote_count, 0) + 1,
           }
         : prev
     );
@@ -302,15 +442,19 @@ const JobDetail = () => {
   }, [proQuotes, user]);
 
   const acceptedQuote = useMemo(() => {
-    if (!job) return null;
+    if (!currentJob) return null;
     return (
       ownerQuotes.find((q) => q.status === 'accepted') ??
-      (job.accepted_quote_id ? ownerQuotes.find((q) => q.id === job.accepted_quote_id) : undefined) ??
+      (currentJob.accepted_quote_id
+        ? ownerQuotes.find((q) => q.id === currentJob.accepted_quote_id)
+        : undefined) ??
       null
     );
-  }, [job, ownerQuotes]);
+  }, [currentJob, ownerQuotes]);
 
-  if (jobLoading) {
+  const isJobPending = jobLoading || (Boolean(id) && !notFound && !jobError && !currentJob);
+
+  if (isJobPending) {
     return (
       <div className="fw-container py-8 sm:py-10" aria-busy="true" aria-label="Loading job details">
         <div className="mb-6 flex items-center gap-3">
@@ -369,7 +513,7 @@ const JobDetail = () => {
     );
   }
 
-  if (jobError || !job) {
+  if (jobError || !currentJob) {
     return (
       <div className="fw-container py-10 sm:py-14 space-y-6">
         <Link
@@ -397,11 +541,13 @@ const JobDetail = () => {
     );
   }
 
-  const homeownerLabel = job.homeowner_name || job.provider_name || 'Denton County Homeowner';
-  const postedDate = formatDisplayDate(job.created_at);
-  const formattedLocation = formatLocation(job.location);
-  const formattedBudget = formatBudget(job.budget);
-  const statusMeta = getJobStatusMeta(job.status);
+  const homeownerLabel =
+    currentJob.homeowner_name || currentJob.provider_name || 'Denton County Homeowner';
+  const postedDate = formatDisplayDate(currentJob.created_at);
+  const formattedLocation = formatLocation(currentJob.location);
+  const formattedBudget = formatBudget(currentJob.budget);
+  const statusMeta = getJobStatusMeta(currentJob.status);
+  const quoteCount = toFiniteNumber(currentJob.quote_count, Number.NaN);
 
   return (
     <div className="fw-container py-8 sm:py-10 space-y-8">
@@ -430,17 +576,17 @@ const JobDetail = () => {
       <Card>
         <CardHeader className="space-y-4 border-b border-slate-100 pb-6">
           <div className="flex flex-wrap items-center gap-2">
-            <JobStatusBadge status={job.status} />
-            {job.category && <Badge variant="default">{job.category}</Badge>}
-            {job.service_name && job.service_name !== job.category && (
-              <Badge variant="neutral">{job.service_name}</Badge>
+            <JobStatusBadge status={currentJob.status} />
+            {currentJob.category && <Badge variant="default">{currentJob.category}</Badge>}
+            {currentJob.service_name && currentJob.service_name !== currentJob.category && (
+              <Badge variant="neutral">{currentJob.service_name}</Badge>
             )}
           </div>
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="space-y-2">
               <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-                {job.title}
+                {currentJob.title}
               </h1>
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-600">
                 <span className="inline-flex items-center gap-1.5">
@@ -457,11 +603,11 @@ const JobDetail = () => {
                     <span>Posted {postedDate}</span>
                   </span>
                 )}
-                {typeof job.quote_count === 'number' && (
+                {Number.isFinite(quoteCount) && quoteCount >= 0 && (
                   <span className="inline-flex items-center gap-1.5">
                     <MessageSquare className="h-4 w-4 text-slate-400" aria-hidden="true" />
                     <span>
-                      {job.quote_count} {job.quote_count === 1 ? 'quote' : 'quotes'}
+                      {quoteCount} {quoteCount === 1 ? 'quote' : 'quotes'}
                     </span>
                   </span>
                 )}
@@ -485,7 +631,7 @@ const JobDetail = () => {
             Job Scope &amp; Details
           </h2>
           <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700 sm:text-base">
-            {job.description}
+            {currentJob.description}
           </p>
         </CardContent>
       </Card>
@@ -530,8 +676,22 @@ const JobDetail = () => {
           </CardContent>
         </Card>
       ) : isPro ? (
-        proDataLoading ? (
+        isProContextPending ? (
           <SkeletonCard />
+        ) : proDataError ? (
+          <Alert variant="error" title="Unable to Load Pro Bidding Status">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <span>{proDataError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setProReloadTick((prev) => prev + 1)}
+              >
+                Try Again
+              </Button>
+            </div>
+          </Alert>
         ) : myProQuote ? (
           <div className="space-y-5">
             {myProQuote.status === 'accepted' && (
@@ -542,7 +702,7 @@ const JobDetail = () => {
               </Alert>
             )}
 
-            {myProQuote.status !== 'accepted' && job.status !== 'open' && (
+            {myProQuote.status !== 'accepted' && currentJob.status !== 'open' && (
               <Alert variant="info" title={`Job Status: ${statusMeta.label}`}>
                 This job is currently <strong>{statusMeta.label}</strong> and is no longer accepting
                 new quotes.
@@ -601,20 +761,20 @@ const JobDetail = () => {
               </CardContent>
             </Card>
           </div>
-        ) : job.status !== 'open' ? (
+        ) : currentJob.status !== 'open' ? (
           <Card>
             <CardContent className="flex flex-col gap-4 py-6 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <JobStatusBadge status={job.status} />
+                  <JobStatusBadge status={currentJob.status} />
                   <h2 className="font-display text-lg font-bold text-slate-900">
                     No Longer Accepting Quotes
                   </h2>
                 </div>
                 <p className="text-sm text-slate-600">
-                  {job.status === 'in_progress'
+                  {currentJob.status === 'in_progress'
                     ? 'A verified Pro has already been hired and this job is currently in progress.'
-                    : job.status === 'completed'
+                    : currentJob.status === 'completed'
                       ? 'This job has been completed and is closed to new bids.'
                       : 'This job was cancelled by the homeowner and is closed to new bids.'}
                 </p>
@@ -670,15 +830,15 @@ const JobDetail = () => {
           </Card>
         ) : (
           <QuoteSubmitForm
-            jobId={job.id}
-            jobTitle={job.title}
-            jobBudget={job.budget}
+            jobId={currentJob.id}
+            jobTitle={currentJob.title}
+            jobBudget={currentJob.budget}
             onQuoteSubmitted={handleQuoteSubmitted}
           />
         )
       ) : isOwningHomeowner ? (
         <div className="space-y-8">
-          {(job.status === 'in_progress' || job.status === 'completed') && (
+          {(currentJob.status === 'in_progress' || currentJob.status === 'completed') && (
             <section
               aria-labelledby="hired-pro-heading"
               data-testid="job-hired-pro-section"
@@ -693,12 +853,12 @@ const JobDetail = () => {
                         id="hired-pro-heading"
                         className="font-display text-xl font-bold text-slate-900"
                       >
-                        {job.status === 'completed'
+                        {currentJob.status === 'completed'
                           ? 'Completed Job & Hired Pro'
                           : 'Hired Pro Summary'}
                       </h2>
                     </div>
-                    <JobStatusBadge status={job.status} />
+                    <JobStatusBadge status={currentJob.status} />
                   </div>
                 </CardHeader>
 
@@ -756,7 +916,7 @@ const JobDetail = () => {
                   ) : (
                     <p className="text-sm text-slate-700">
                       A verified Pro has been hired for this job and work is{' '}
-                      {job.status === 'completed' ? 'completed' : 'currently in progress'}.
+                      {currentJob.status === 'completed' ? 'completed' : 'currently in progress'}.
                     </p>
                   )}
 
@@ -766,20 +926,20 @@ const JobDetail = () => {
                     minimum) and 100% of any tip goes directly to your Pro.
                   </div>
 
-                  {/* Wave 3 M3B hook: mount <JobCompletionReview job={job} acceptedQuote={acceptedQuote} onJobUpdated={refreshJobAndQuotes} /> here */}
+                  {/* Wave 3 M3B hook: mount <JobCompletionReview job={currentJob} acceptedQuote={acceptedQuote} onJobUpdated={refreshJobAndQuotes} /> here */}
                 </CardContent>
               </Card>
             </section>
           )}
 
           <QuoteComparison
-            job={job}
+            job={currentJob}
             quotes={ownerQuotes}
-            isLoading={ownerQuotesLoading}
+            isLoading={isOwnerQuotesPending}
             loadError={ownerQuotesError}
             onQuoteAccepted={handleQuoteAccepted}
             onRetry={() => {
-              void refreshJobAndQuotes();
+              void handleRetryOwnerQuotes();
             }}
           />
         </div>

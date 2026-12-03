@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import QuoteComparison from '../components/QuoteComparison';
 import { quoteService } from '../services/api';
 import type { AcceptQuoteResponse, Job, QuoteWithPro } from '../types/api';
+import { toFiniteNumber } from '../utils/apiError';
+import { formatBudget } from '../utils/formatLocation';
 
 vi.mock('../services/api', () => ({
   api: {
@@ -336,5 +338,150 @@ describe('QuoteComparison (M3.4 Side-by-Side Comparison & Hire)', () => {
       await within(dialog).findByText('This job is no longer open for quote acceptance')
     ).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: /confirm & hire pro/i })).toBeEnabled();
+  });
+
+  it('prevents same-tick double-click acceptQuote races and blocks Escape dismissal while pending', async () => {
+    let resolveAccept!: (value: AcceptQuoteResponse) => void;
+    vi.mocked(quoteService.acceptQuote).mockReturnValueOnce(
+      new Promise<AcceptQuoteResponse>((resolve) => {
+        resolveAccept = resolve;
+      })
+    );
+
+    render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={OPEN_JOB} quotes={QUOTES_FIXTURE} />
+      </MemoryRouter>
+    );
+
+    const card = screen.getByTestId('quote-card-q-high-rating');
+    fireEvent.click(within(card).getByRole('button', { name: /accept & hire pro/i }));
+
+    const dialog = screen.getByRole('dialog');
+    const confirmBtn = within(dialog).getByRole('button', { name: /confirm & hire pro/i });
+
+    // Dispatch two clicks synchronously in the same tick before React commits disabled state
+    act(() => {
+      confirmBtn.click();
+      confirmBtn.click();
+    });
+
+    expect(quoteService.acceptQuote).toHaveBeenCalledTimes(1);
+
+    // Escape key while acceptQuote is pending must keep confirmation modal open
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    resolveAccept({
+      success: true,
+      message: 'Quote accepted',
+      data: {
+        job_id: 'job-42',
+        quote_id: 'q-high-rating',
+        pro_id: 'pro-10',
+        status: 'in_progress',
+      },
+    });
+
+    expect(await screen.findByText(/you hired brazos exterior wash for \$215/i)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('formats whitespace amounts as TBD without stealing Lowest Price and normalizes -0 to $0', () => {
+    expect(formatBudget('   ')).toBe('TBD');
+    expect(formatBudget(-0)).toBe('$0');
+    expect(toFiniteNumber('   ', 99)).toBe(99);
+
+    const quotesWithWhitespace: QuoteWithPro[] = [
+      { ...QUOTES_FIXTURE[0], id: 'q-ws', amount: '   ', status: 'active' },
+      { ...QUOTES_FIXTURE[1], id: 'q-low', amount: '150.00', status: 'active' },
+      { ...QUOTES_FIXTURE[2], id: 'q-high', amount: '200.00', status: 'active' },
+    ];
+
+    render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={OPEN_JOB} quotes={quotesWithWhitespace} />
+      </MemoryRouter>
+    );
+
+    const wsCard = screen.getByTestId('quote-card-q-ws');
+    expect(within(wsCard).getByText('TBD')).toBeInTheDocument();
+    expect(within(wsCard).queryByText('Lowest Price')).not.toBeInTheDocument();
+
+    const lowCard = screen.getByTestId('quote-card-q-low');
+    expect(within(lowCard).getByText('$150')).toBeInTheDocument();
+    expect(within(lowCard).getByText('Lowest Price')).toBeInTheDocument();
+  });
+
+  it('does not show contradictory error alert when onQuoteAccepted rejects after acceptQuote succeeds', async () => {
+    vi.mocked(quoteService.acceptQuote).mockResolvedValueOnce({
+      success: true,
+      message: 'Quote accepted',
+      data: {
+        job_id: 'job-42',
+        quote_id: 'q-lowest-price',
+        pro_id: 'pro-20',
+        status: 'in_progress',
+      },
+    });
+
+    const failingRefresh = vi.fn().mockRejectedValueOnce(new Error('Parent refresh timed out'));
+
+    render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison
+          job={OPEN_JOB}
+          quotes={QUOTES_FIXTURE}
+          onQuoteAccepted={failingRefresh}
+        />
+      </MemoryRouter>
+    );
+
+    const card = screen.getByTestId('quote-card-q-lowest-price');
+    fireEvent.click(within(card).getByRole('button', { name: /accept & hire pro/i }));
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /confirm & hire pro/i }));
+
+    expect(await screen.findByText(/pro hired successfully/i)).toBeInTheDocument();
+    expect(failingRefresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/unable to accept quote/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/parent refresh timed out/i)).not.toBeInTheDocument();
+  });
+
+  it('resets hire success banner and confirmation modal when job.id changes', async () => {
+    vi.mocked(quoteService.acceptQuote).mockResolvedValueOnce({
+      success: true,
+      message: 'Quote accepted',
+      data: {
+        job_id: 'job-42',
+        quote_id: 'q-lowest-price',
+        pro_id: 'pro-20',
+        status: 'in_progress',
+      },
+    });
+
+    const { rerender } = render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={OPEN_JOB} quotes={QUOTES_FIXTURE} />
+      </MemoryRouter>
+    );
+
+    const card = screen.getByTestId('quote-card-q-lowest-price');
+    fireEvent.click(within(card).getByRole('button', { name: /accept & hire pro/i }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /confirm & hire pro/i })
+    );
+
+    expect(await screen.findByText(/pro hired successfully/i)).toBeInTheDocument();
+
+    rerender(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <QuoteComparison job={{ ...OPEN_JOB, id: 'job-99' }} quotes={QUOTES_FIXTURE} />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByText(/pro hired successfully/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpDown,
@@ -90,12 +90,19 @@ const QuoteComparison = ({
   const [sortBy, setSortBy] = useState<SortOption>('recommended');
   const [confirmQuote, setConfirmQuote] = useState<QuoteWithPro | null>(null);
   const [isAccepting, setIsAccepting] = useState(false);
+  const isAcceptingRef = useRef(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [acceptSuccess, setAcceptSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     setLocalJobStatus(job.status);
   }, [job.status]);
+
+  useEffect(() => {
+    setConfirmQuote(null);
+    setAcceptError(null);
+    setAcceptSuccess(null);
+  }, [job.id]);
 
   useEffect(() => {
     if (isControlled) {
@@ -191,15 +198,17 @@ const QuoteComparison = ({
   }, [effectiveQuotes, sortBy]);
 
   const handleCloseModal = useCallback(() => {
-    if (!isAccepting) {
-      setConfirmQuote(null);
-      setAcceptError(null);
+    if (isAccepting || isAcceptingRef.current) {
+      return;
     }
+    setConfirmQuote(null);
+    setAcceptError(null);
   }, [isAccepting]);
 
   const handleConfirmAccept = async () => {
-    if (!confirmQuote || isAccepting) return;
+    if (!confirmQuote || isAccepting || isAcceptingRef.current) return;
 
+    isAcceptingRef.current = true;
     setIsAccepting(true);
     setAcceptError(null);
 
@@ -236,7 +245,11 @@ const QuoteComparison = ({
       );
 
       if (onQuoteAccepted) {
-        await onQuoteAccepted(resultData);
+        try {
+          await onQuoteAccepted(resultData);
+        } catch {
+          // Quote acceptance already succeeded on the server; do not surface an accept error alongside success.
+        }
       }
     } catch (err) {
       setAcceptError(
@@ -246,6 +259,7 @@ const QuoteComparison = ({
         )
       );
     } finally {
+      isAcceptingRef.current = false;
       setIsAccepting(false);
     }
   };
@@ -516,6 +530,7 @@ const QuoteComparison = ({
                       fullWidth
                       disabled={isAccepting}
                       onClick={() => {
+                        if (isAccepting || isAcceptingRef.current) return;
                         setAcceptError(null);
                         setConfirmQuote(quote);
                       }}

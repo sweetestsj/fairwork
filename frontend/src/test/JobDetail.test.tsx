@@ -1,10 +1,18 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JobDetail from '../components/JobDetail';
 import { AuthProvider } from '../context/AuthContext';
 import { jobService, proService, quoteService, userService } from '../services/api';
-import type { ApiItemResponse, Job, QuoteWithPro, User } from '../types/api';
+import type {
+  ApiItemResponse,
+  ApiListResponse,
+  Job,
+  Quote,
+  QuoteWithPro,
+  User,
+  VerificationResponse,
+} from '../types/api';
 
 vi.mock('../services/api', () => ({
   api: {
@@ -521,5 +529,353 @@ describe('JobDetail (/jobs/:id — M3.3 & M3.4 host)', () => {
     expect(screen.queryByTestId('quote-comparison-section')).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/quoted price/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /accept & hire pro/i })).not.toBeInTheDocument();
+  });
+
+  it('renders fail-closed error alert with Try Again on 500 from getVerificationStatus and recovers on retry', async () => {
+    localStorage.setItem('token', 'pro-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+    vi.mocked(proService.getVerificationStatus)
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Verification service temporarily down' } },
+      })
+      .mockResolvedValueOnce({
+        message: 'OK',
+        profile: {
+          verified: true,
+          certificate_of_insurance: 'uploads/coi.pdf',
+          business_registration: 'uploads/reg.pdf',
+        },
+      });
+    vi.mocked(quoteService.getQuotesByJob)
+      .mockResolvedValueOnce({ success: true, count: 0, data: [] })
+      .mockResolvedValueOnce({ success: true, count: 0, data: [] });
+
+    renderJobDetail('/jobs/job-1');
+
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Verification service temporarily down')).toBeInTheDocument();
+    expect(screen.queryByTestId('pro-verification-required')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/quoted price/i)).not.toBeInTheDocument();
+
+    fireEvent.click(within(alert).getByRole('button', { name: /try again/i }));
+
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('renders fail-closed error alert with Try Again when Pro getQuotesByJob fails and recovers on retry', async () => {
+    localStorage.setItem('token', 'pro-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+    vi.mocked(proService.getVerificationStatus)
+      .mockResolvedValueOnce({
+        message: 'OK',
+        profile: {
+          verified: true,
+          certificate_of_insurance: 'uploads/coi.pdf',
+          business_registration: 'uploads/reg.pdf',
+        },
+      })
+      .mockResolvedValueOnce({
+        message: 'OK',
+        profile: {
+          verified: true,
+          certificate_of_insurance: 'uploads/coi.pdf',
+          business_registration: 'uploads/reg.pdf',
+        },
+      });
+    vi.mocked(quoteService.getQuotesByJob)
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Quote lookup failed' } },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        count: 1,
+        data: [SAMPLE_QUOTES[0]],
+      });
+
+    renderJobDetail('/jobs/job-1');
+
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Quote lookup failed')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/quoted price/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('No Longer Accepting Quotes')).not.toBeInTheDocument();
+
+    fireEvent.click(within(alert).getByRole('button', { name: /try again/i }));
+
+    expect(await screen.findByText('Quote Submitted')).toBeInTheDocument();
+  });
+
+  it('fires zero unauthorized quote fetches when navigating from an owned job to a non-owned job', async () => {
+    const OTHER_JOB: Job = {
+      ...OPEN_JOB,
+      id: 'job-2',
+      homeowner_id: 'homeowner-99',
+      homeowner_name: 'Taylor Neighbor',
+      title: 'Trim front yard live oak branches',
+    };
+
+    localStorage.setItem('token', 'owner-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: OWNER_USER });
+    vi.mocked(jobService.getJobById).mockImplementation(async (jobId: string) => ({
+      success: true,
+      data: jobId === 'job-2' ? OTHER_JOB : OPEN_JOB,
+    }));
+    vi.mocked(quoteService.getQuotesByJob).mockResolvedValue({
+      success: true,
+      count: SAMPLE_QUOTES.length,
+      data: SAMPLE_QUOTES,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/jobs/job-1']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <nav>
+            <Link to="/jobs/job-2">Go To Non-Owned Job</Link>
+          </nav>
+          <Routes>
+            <Route path="/jobs/:id" element={<JobDetail />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('quote-comparison-section')).toBeInTheDocument();
+    expect(quoteService.getQuotesByJob).toHaveBeenCalledTimes(1);
+    expect(quoteService.getQuotesByJob).toHaveBeenCalledWith('job-1');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Go To Non-Owned Job' }));
+
+    expect(await screen.findByRole('heading', { name: OTHER_JOB.title })).toBeInTheDocument();
+    expect(await screen.findByTestId('job-readonly-notice')).toBeInTheDocument();
+    expect(screen.queryByTestId('quote-comparison-section')).not.toBeInTheDocument();
+    expect(quoteService.getQuotesByJob).not.toHaveBeenCalledWith('job-2');
+    expect(quoteService.getQuotesByJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('never flashes Verification Required for verified Pros or No Quotes Yet for owning Homeowners before fetch settles', async () => {
+    // 1. Verified Pro: ensure pro-verification-required never mounts before verification settles
+    localStorage.setItem('token', 'pro-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+
+    let resolveVer!: (value: VerificationResponse) => void;
+    vi.mocked(proService.getVerificationStatus).mockReturnValueOnce(
+      new Promise<VerificationResponse>((resolve) => {
+        resolveVer = resolve;
+      })
+    );
+    let resolveProQuotes!: (value: ApiListResponse<QuoteWithPro>) => void;
+    vi.mocked(quoteService.getQuotesByJob).mockReturnValueOnce(
+      new Promise<ApiListResponse<QuoteWithPro>>((resolve) => {
+        resolveProQuotes = resolve;
+      })
+    );
+
+    let sawVerificationRequiredFlash = false;
+    const { container: proContainer, unmount: unmountPro } = renderJobDetail('/jobs/job-1');
+    const proObserver = new MutationObserver(() => {
+      if (proContainer.querySelector('[data-testid="pro-verification-required"]')) {
+        sawVerificationRequiredFlash = true;
+      }
+    });
+    proObserver.observe(proContainer, { childList: true, subtree: true });
+
+    expect(await screen.findByRole('heading', { name: OPEN_JOB.title })).toBeInTheDocument();
+    expect(screen.queryByTestId('pro-verification-required')).not.toBeInTheDocument();
+
+    resolveVer({
+      message: 'OK',
+      profile: {
+        verified: true,
+        certificate_of_insurance: 'uploads/coi.pdf',
+        business_registration: 'uploads/reg.pdf',
+      },
+    });
+    resolveProQuotes({ success: true, count: 0, data: [] });
+
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    proObserver.disconnect();
+    expect(sawVerificationRequiredFlash).toBe(false);
+    unmountPro();
+
+    // 2. Owning Homeowner: ensure "No Quotes Yet" never mounts before owner quotes settle
+    vi.clearAllMocks();
+    localStorage.setItem('token', 'owner-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: OWNER_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+
+    let resolveOwnerQuotes!: (value: ApiListResponse<QuoteWithPro>) => void;
+    vi.mocked(quoteService.getQuotesByJob).mockReturnValueOnce(
+      new Promise<ApiListResponse<QuoteWithPro>>((resolve) => {
+        resolveOwnerQuotes = resolve;
+      })
+    );
+
+    let sawNoQuotesYetFlash = false;
+    const { container: ownerContainer } = renderJobDetail('/jobs/job-1');
+    const ownerObserver = new MutationObserver(() => {
+      if (ownerContainer.textContent?.includes('No Quotes Yet')) {
+        sawNoQuotesYetFlash = true;
+      }
+    });
+    ownerObserver.observe(ownerContainer, { childList: true, subtree: true });
+
+    expect(await screen.findByRole('heading', { name: OPEN_JOB.title })).toBeInTheDocument();
+    expect(screen.queryByText('No Quotes Yet')).not.toBeInTheDocument();
+
+    resolveOwnerQuotes({ success: true, count: SAMPLE_QUOTES.length, data: SAMPLE_QUOTES });
+
+    expect(await screen.findByTestId('quote-comparison-section')).toBeInTheDocument();
+    expect(screen.getByText('Denton Roof & Gutter Co')).toBeInTheDocument();
+    ownerObserver.disconnect();
+    expect(sawNoQuotesYetFlash).toBe(false);
+  });
+
+  it('rejects 308-digit currency overflow client-side and prevents same-tick double-submit in QuoteSubmitForm', async () => {
+    localStorage.setItem('token', 'pro-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+    vi.mocked(proService.getVerificationStatus).mockResolvedValueOnce({
+      message: 'OK',
+      profile: {
+        verified: true,
+        certificate_of_insurance: 'uploads/coi.pdf',
+        business_registration: 'uploads/reg.pdf',
+      },
+    });
+    vi.mocked(quoteService.getQuotesByJob).mockResolvedValueOnce({
+      success: true,
+      count: 0,
+      data: [],
+    });
+
+    let resolveSubmit!: (value: ApiItemResponse<Quote>) => void;
+    vi.mocked(quoteService.submitQuote).mockReturnValueOnce(
+      new Promise<ApiItemResponse<Quote>>((resolve) => {
+        resolveSubmit = resolve;
+      })
+    );
+
+    renderJobDetail('/jobs/job-1');
+
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+    const amountInput = screen.getByLabelText(/quoted price/i);
+    const descInput = screen.getByLabelText(/scope, included work & timeline/i);
+    const submitBtn = screen.getByRole('button', { name: /submit free quote/i });
+
+    // Reject 308-digit number that would overflow parsedAmount * 100 to Infinity
+    fireEvent.change(amountInput, { target: { value: '9'.repeat(308) } });
+    fireEvent.change(descInput, { target: { value: 'Full gutter flush and haul-away.' } });
+    fireEvent.click(submitBtn);
+
+    expect(screen.getByText(/up to \$1,000,000/i)).toBeInTheDocument();
+    expect(quoteService.submitQuote).not.toHaveBeenCalled();
+
+    // Valid quote with rapid same-tick double-submit invokes submitQuote strictly once
+    fireEvent.change(amountInput, { target: { value: '210.00' } });
+    fireEvent.click(submitBtn);
+    fireEvent.click(submitBtn);
+    const form = submitBtn.closest('form');
+    expect(form).not.toBeNull();
+    if (form) {
+      fireEvent.submit(form);
+    }
+
+    expect(quoteService.submitQuote).toHaveBeenCalledTimes(1);
+
+    resolveSubmit({
+      success: true,
+      data: {
+        id: 'quote-once-1',
+        job_id: 'job-1',
+        pro_id: 'pro-1',
+        amount: 210,
+        description: 'Full gutter flush and haul-away.',
+        status: 'active',
+        submitted_at: '2026-11-22T09:00:00.000Z',
+      },
+    });
+
+    expect(await screen.findByText('Quote Submitted')).toBeInTheDocument();
+  });
+
+  it('displays Postgres BIGINT string quote_count and increments numerically on quote submit', async () => {
+    localStorage.setItem('token', 'pro-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: PRO_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({
+      success: true,
+      data: { ...OPEN_JOB, quote_count: '3' },
+    });
+    vi.mocked(proService.getVerificationStatus).mockResolvedValueOnce({
+      message: 'OK',
+      profile: {
+        verified: true,
+        certificate_of_insurance: 'uploads/coi.pdf',
+        business_registration: 'uploads/reg.pdf',
+      },
+    });
+    vi.mocked(quoteService.getQuotesByJob).mockResolvedValueOnce({
+      success: true,
+      count: 0,
+      data: [],
+    });
+    vi.mocked(quoteService.submitQuote).mockResolvedValueOnce({
+      success: true,
+      data: {
+        id: 'quote-bigint-1',
+        job_id: 'job-1',
+        pro_id: 'pro-1',
+        amount: 199,
+        description: 'Complete gutter service with debris haul-away.',
+        status: 'active',
+        submitted_at: '2026-11-22T09:00:00.000Z',
+      },
+    });
+
+    renderJobDetail('/jobs/job-1');
+
+    expect(await screen.findByText('3 quotes')).toBeInTheDocument();
+    expect(await screen.findByText('$0 Lead Fee — Bid Free')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/quoted price/i), { target: { value: '199' } });
+    fireEvent.change(screen.getByLabelText(/scope, included work & timeline/i), {
+      target: { value: 'Complete gutter service with debris haul-away.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /submit free quote/i }));
+
+    expect(await screen.findByText('Quote Submitted')).toBeInTheDocument();
+    expect(screen.getByText('4 quotes')).toBeInTheDocument();
+    expect(screen.queryByText('31 quotes')).not.toBeInTheDocument();
+  });
+
+  it('retries owner quotes with updated error and recovery feedback via QuoteComparison onRetry', async () => {
+    localStorage.setItem('token', 'owner-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({ message: 'OK', user: OWNER_USER });
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({ success: true, data: OPEN_JOB });
+    vi.mocked(quoteService.getQuotesByJob)
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Initial quotes fetch failed' } },
+      })
+      .mockRejectedValueOnce({
+        response: { status: 503, data: { message: 'Still temporarily unavailable' } },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        count: SAMPLE_QUOTES.length,
+        data: SAMPLE_QUOTES,
+      });
+
+    renderJobDetail('/jobs/job-1');
+
+    expect(await screen.findByText('Initial quotes fetch failed')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByText('Still temporarily unavailable')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByTestId('quote-comparison-section')).toBeInTheDocument();
+    expect(screen.getByText('Denton Roof & Gutter Co')).toBeInTheDocument();
   });
 });

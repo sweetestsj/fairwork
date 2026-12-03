@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CheckCircle2, DollarSign, Send, ShieldCheck } from 'lucide-react';
 import { quoteService } from '../services/api';
 import type { Quote } from '../types/api';
@@ -32,6 +32,7 @@ interface QuoteFieldErrors {
 
 const NUMERIC_PATTERN = /^-?\d+(\.\d+)?$/;
 const VALID_CURRENCY_PATTERN = /^\d+(\.\d{1,2})?$/;
+const MAX_QUOTE_AMOUNT = 1_000_000;
 
 const QuoteSubmitForm = ({
   jobId,
@@ -48,6 +49,7 @@ const QuoteSubmitForm = ({
     message: string;
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   const validateForm = (): { amount: number; description: string } | null => {
     const errors: QuoteFieldErrors = {};
@@ -66,6 +68,11 @@ const QuoteSubmitForm = ({
         errors.amount = 'Quote amount must be greater than $0.';
       } else if (!VALID_CURRENCY_PATTERN.test(trimmedAmount)) {
         errors.amount = 'Please enter a positive dollar amount with up to 2 decimal places.';
+      } else {
+        const cents = Math.round(parsedAmount * 100);
+        if (!Number.isSafeInteger(cents) || cents <= 0 || parsedAmount > MAX_QUOTE_AMOUNT) {
+          errors.amount = 'Please enter a valid quote amount up to $1,000,000.';
+        }
       }
     }
 
@@ -87,6 +94,10 @@ const QuoteSubmitForm = ({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmitting || isSubmittingRef.current) {
+      return;
+    }
+
     setSubmitError(null);
 
     const validated = validateForm();
@@ -94,6 +105,7 @@ const QuoteSubmitForm = ({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const response = await quoteService.submitQuote(jobId, {
@@ -133,6 +145,7 @@ const QuoteSubmitForm = ({
         });
       }
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

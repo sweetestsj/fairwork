@@ -46,7 +46,10 @@ export function extractApiError(err: unknown, fallback: string): string {
  * Safely coerces numeric values (including Postgres NUMERIC/BIGINT strings) to finite numbers.
  */
 export function toFiniteNumber(value: number | string | null | undefined, fallback = 0): number {
-  if (value === null || value === undefined || value === '') {
+  if (value === null || value === undefined) {
+    return fallback;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
     return fallback;
   }
   const parsed = Number(value);
