@@ -1,25 +1,17 @@
 // Job controller for FairWork marketplace
 
 const Job = require('../models/job');
-
-function parseStrictBudget(budget) {
-  if (
-    typeof budget === 'boolean' ||
-    Array.isArray(budget) ||
-    (typeof budget !== 'number' && typeof budget !== 'string') ||
-    (typeof budget === 'string' && budget.trim() === '')
-  ) {
-    return null;
-  }
-  const parsedBudget = Number(budget);
-  if (Number.isNaN(parsedBudget) || !Number.isFinite(parsedBudget) || parsedBudget <= 0) {
-    return null;
-  }
-  return parsedBudget;
-}
+const {
+  PG_MAX_INT4,
+  isValidUuid,
+  parseStrictPositiveNumber,
+  parseOptionalTipCents,
+  calculateSettlement
+} = require('../utils/validation');
 
 class JobController {
   constructor(db) {
+    this.db = db;
     this.jobModel = new Job(db);
   }
 
@@ -210,14 +202,20 @@ class JobController {
         });
       }
 
-      // Validate optional budget
+      // Validate optional budget within [1, PG_MAX_INT4] cents ($0.01 .. $21,474,836.47)
       let parsedBudget = budget;
       if (budget !== undefined && budget !== null) {
-        parsedBudget = parseStrictBudget(budget);
-        if (parsedBudget === null) {
+        parsedBudget = parseStrictPositiveNumber(budget);
+        const budgetCents = parsedBudget === null ? null : Math.round(parsedBudget * 100);
+        if (
+          parsedBudget === null ||
+          !Number.isSafeInteger(budgetCents) ||
+          budgetCents < 1 ||
+          budgetCents > PG_MAX_INT4
+        ) {
           return res.status(400).json({
             success: false,
-            message: 'Budget must be a valid positive number'
+            message: 'Budget must be between $0.01 and $21,474,836.47'
           });
         }
       }
@@ -326,11 +324,17 @@ class JobController {
         if (budget === null) {
           updatePayload.budget = null;
         } else {
-          const parsedBudget = parseStrictBudget(budget);
-          if (parsedBudget === null) {
+          const parsedBudget = parseStrictPositiveNumber(budget);
+          const budgetCents = parsedBudget === null ? null : Math.round(parsedBudget * 100);
+          if (
+            parsedBudget === null ||
+            !Number.isSafeInteger(budgetCents) ||
+            budgetCents < 1 ||
+            budgetCents > PG_MAX_INT4
+          ) {
             return res.status(400).json({
               success: false,
-              message: 'Budget must be a valid positive number'
+              message: 'Budget must be between $0.01 and $21,474,836.47'
             });
           }
           updatePayload.budget = parsedBudget;
@@ -429,6 +433,242 @@ class JobController {
         success: false,
         message: errorMessage
       });
+    }
+  }
+
+  // Mark an in_progress job complete, calculate 6% ($3 min) fee + 100% Pro tip settlement, and increment pros.completed_jobs
+  async completeJob(req, res) {
+    const request = req || {};
+    const userId = request.user && request.user.id;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        error: 'Access token required',
+        message: 'Authentication required'
+      });
+    }
+
+    const jobId = request.params && request.params.id;
+    if (!isValidUuid(jobId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid job ID',
+        message: 'Job ID must be a valid UUID'
+      });
+    }
+
+    const tipResult = parseOptionalTipCents(request.body || {});
+    if (!tipResult.ok) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid tip',
+        message: tipResult.message
+      });
+    }
+    const tipCents = tipResult.tipCents;
+
+    let client;
+    try {
+      client = await this.db.connect();
+      await client.query('BEGIN');
+
+      const jobResult = await client.query(
+        `SELECT id, homeowner_id, service_id, title, description, budget, location,
+                status, accepted_quote_id, assigned_pro_id, completed_at, paid_at,
+                created_at, updated_at
+         FROM jobs
+         WHERE id = $1`,
+        [jobId]
+      );
+
+      if (!jobResult.rows || jobResult.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({
+          success: false,
+          error: 'Job not found',
+          message: 'The specified job does not exist'
+        });
+      }
+
+      const job = jobResult.rows[0];
+
+      if (job.homeowner_id !== userId) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden',
+          message: 'Only the job owner can complete this job'
+        });
+      }
+
+      // Check already completed BEFORE checking !== 'in_progress' so double completion returns 409 Conflict
+      if (job.status === 'completed') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          error: 'Job already completed',
+          message: 'This job has already been completed'
+        });
+      }
+
+      if (job.status !== 'in_progress') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid job status',
+          message: 'Only in-progress jobs can be completed'
+        });
+      }
+
+      // Look up accepted quote (prefer accepted_quote_id, fall back to accepted quote for job_id)
+      let acceptedQuote = null;
+      if (job.accepted_quote_id) {
+        const byIdResult = await client.query(
+          `SELECT id, job_id, pro_id, amount, status
+           FROM quotes
+           WHERE id = $1 AND job_id = $2 AND status = 'accepted'
+           LIMIT 1`,
+          [job.accepted_quote_id, job.id]
+        );
+        if (byIdResult.rows && byIdResult.rows.length > 0) {
+          acceptedQuote = byIdResult.rows[0];
+        }
+      }
+
+      if (!acceptedQuote) {
+        const fallbackResult = await client.query(
+          `SELECT id, job_id, pro_id, amount, status
+           FROM quotes
+           WHERE job_id = $1 AND status = 'accepted'
+           LIMIT 1`,
+          [job.id]
+        );
+        if (fallbackResult.rows && fallbackResult.rows.length > 0) {
+          acceptedQuote = fallbackResult.rows[0];
+        }
+      }
+
+      if (!acceptedQuote) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          error: 'Accepted quote not found',
+          message: 'An accepted quote is required to complete this job'
+        });
+      }
+
+      const settlement = calculateSettlement(acceptedQuote.amount, tipCents);
+      if (!settlement) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid settlement amount',
+          message: 'Settlement total or quote amount is invalid or exceeds supported range'
+        });
+      }
+
+      const assignedProId = acceptedQuote.pro_id || job.assigned_pro_id;
+      if (!assignedProId) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          error: 'Assigned pro not found',
+          message: 'An assigned pro is required to complete this job'
+        });
+      }
+
+      const updateResult = await client.query(
+        `UPDATE jobs
+         SET status = 'completed',
+             completed_at = CURRENT_TIMESTAMP,
+             paid_at = CURRENT_TIMESTAMP,
+             accepted_quote_id = $2,
+             assigned_pro_id = $3,
+             agreed_amount_cents = $4,
+             platform_fee_cents = $5,
+             tip_cents = $6,
+             pro_payout_cents = $7,
+             total_charged_cents = $8,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND status = 'in_progress'
+         RETURNING *`,
+        [
+          jobId,
+          acceptedQuote.id,
+          assignedProId,
+          settlement.agreed_amount_cents,
+          settlement.platform_fee_cents,
+          settlement.tip_cents,
+          settlement.pro_payout_cents,
+          settlement.total_charged_cents
+        ]
+      );
+
+      if (
+        !updateResult ||
+        updateResult.rowCount === 0 ||
+        !updateResult.rows ||
+        updateResult.rows.length === 0
+      ) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          error: 'Job conflict',
+          message: 'Job was concurrently updated and could not be completed'
+        });
+      }
+
+      const updatedJob = updateResult.rows[0];
+
+      await client.query(
+        `UPDATE pros
+         SET completed_jobs = COALESCE(completed_jobs, 0) + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1`,
+        [assignedProId]
+      );
+
+      await client.query('COMMIT');
+
+      return res.status(200).json({
+        success: true,
+        data: updatedJob,
+        settlement: {
+          agreed_amount_cents: settlement.agreed_amount_cents,
+          platform_fee_cents: settlement.platform_fee_cents,
+          tip_cents: settlement.tip_cents,
+          pro_payout_cents: settlement.pro_payout_cents,
+          total_charged_cents: settlement.total_charged_cents,
+          paid_at: updatedJob.paid_at
+        }
+      });
+    } catch (error) {
+      if (client) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (_rollbackError) {
+          // Ignore rollback error while propagating original failure
+        }
+      }
+
+      if (error && (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo')) {
+        return res.status(503).json({
+          success: false,
+          error: 'Service unavailable',
+          message: 'Database connection failed'
+        });
+      }
+
+      const errorMessage = error && typeof error.message === 'string' ? error.message : 'An unknown error occurred';
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to complete job',
+        message: errorMessage
+      });
+    } finally {
+      if (client) {
+        client.release();
+      }
     }
   }
 }

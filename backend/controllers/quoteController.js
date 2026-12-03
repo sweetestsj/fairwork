@@ -3,8 +3,7 @@
 const Job = require('../models/job');
 const Quote = require('../models/Quote');
 const Pro = require('../models/Pro');
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const { isValidUuid, parseStrictPositiveNumber, PG_MAX_INT4 } = require('../utils/validation');
 
 class QuoteController {
   constructor(db) {
@@ -30,13 +29,20 @@ class QuoteController {
       const proId = req.user.id;
       const { amount, description } = req.body || {};
 
-      // Validate required fields
-      const numericAmount = Number(amount);
-      if (amount === undefined || amount === null || amount === '' || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      // Validate required fields strictly (reject booleans, arrays, objects, whitespace strings, <= 0, NaN, Infinity)
+      // Also enforce [1, PG_MAX_INT4] cent bounds ($0.01 .. $21,474,836.47) so accepted quotes never brick completion or overflow NUMERIC(10,2)
+      const numericAmount = parseStrictPositiveNumber(amount);
+      const amountCents = numericAmount === null ? null : Math.round(numericAmount * 100);
+      if (
+        numericAmount === null ||
+        !Number.isSafeInteger(amountCents) ||
+        amountCents < 1 ||
+        amountCents > PG_MAX_INT4
+      ) {
         return res.status(400).json({
           success: false,
           error: 'Invalid amount',
-          message: 'Amount is required and must be a positive number'
+          message: 'Amount must be between $0.01 and $21,474,836.47'
         });
       }
 
@@ -294,7 +300,7 @@ class QuoteController {
 
     const quoteId = req.params.quoteId;
 
-    if (!quoteId || !UUID_REGEX.test(quoteId)) {
+    if (!isValidUuid(quoteId)) {
       return res.status(400).json({
         success: false,
         error: 'Invalid quote ID',
@@ -375,7 +381,24 @@ class QuoteController {
         });
       }
 
-      // Atomically accept selected quote, decline sibling quotes, and move job to in_progress
+      // Atomically lock and transition job open -> in_progress first to avoid PG 40P01 deadlocks
+      // under concurrent quote accepts for the same job, then accept chosen quote and decline siblings
+      const jobUpdateResult = await client.query(
+        `UPDATE jobs
+         SET status = 'in_progress', accepted_quote_id = $2, assigned_pro_id = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND status = 'open'`,
+        [quote.job_id, quoteId, quote.pro_id]
+      );
+
+      if (jobUpdateResult && jobUpdateResult.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          error: 'Job conflict',
+          message: 'Job is no longer open and cannot accept a quote'
+        });
+      }
+
       await client.query(
         `UPDATE quotes
          SET status = 'accepted'
@@ -388,13 +411,6 @@ class QuoteController {
          SET status = 'declined'
          WHERE job_id = $1 AND id <> $2`,
         [quote.job_id, quoteId]
-      );
-
-      await client.query(
-        `UPDATE jobs
-         SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1`,
-        [quote.job_id]
       );
 
       await client.query('COMMIT');

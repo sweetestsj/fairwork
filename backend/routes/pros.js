@@ -5,8 +5,12 @@ const fs = require('fs');
 const path = require('path');
 const router = express.Router();
 const proController = require('../controllers/proController');
+const ReviewController = require('../controllers/reviewController');
+const db = require('../config/database');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const multer = require('multer');
+
+const reviewController = new ReviewController(db);
 
 const uploadDir = path.join(__dirname, '../uploads');
 
@@ -98,7 +102,10 @@ const uploadCredentialFiles = (req, res, next) => {
   });
 };
 
-// Static routes MUST be declared BEFORE parameterized /:userId routes
+// Static routes MUST be declared BEFORE parameterized routes
+// List merit-ranked pros (public route)
+router.get('/', proController.listPublicPros);
+
 // Upload pro credentials (protected route)
 router.post('/credentials', authenticateToken, uploadCredentialFiles, proController.uploadCredentials);
 
@@ -111,8 +118,14 @@ router.get('/me', authenticateToken, proController.getProProfile);
 // Update pro profile (protected route)
 router.put('/me', authenticateToken, proController.updateProProfile);
 
-// Parameterized routes AFTER static routes
+// Parameterized routes AFTER all static routes (2-segment before 1-segment catch-all)
+// List verified reviews for a pro (public route)
+router.get('/:proId/reviews', (req, res) => reviewController.getProReviews(req, res));
+
 // Verify pro credentials (admin only route)
 router.patch('/:userId/verify', authenticateToken, requireAdmin, proController.verifyProCredentials);
+
+// Get public pro profile by ID (public route — MUST BE LAST)
+router.get('/:id', proController.getPublicProById);
 
 module.exports = router;

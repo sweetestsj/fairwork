@@ -78,6 +78,37 @@ describe('Database Connection & Schema Init', () => {
       )
     ).toBe(true);
 
+    // Must add the 9 M4.1 jobs assignment & settlement columns AFTER CREATE TABLE quotes
+    const quotesTableIdx = executedSql.findIndex((sql) => /CREATE TABLE IF NOT EXISTS quotes/i.test(sql));
+    expect(quotesTableIdx).toBeGreaterThan(-1);
+
+    const expectedJobColumnPatterns = [
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS accepted_quote_id UUID REFERENCES quotes\(id\)/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS assigned_pro_id UUID REFERENCES pros\(user_id\)/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS agreed_amount_cents INTEGER/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS platform_fee_cents INTEGER/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS tip_cents INTEGER DEFAULT 0/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS pro_payout_cents INTEGER/i,
+      /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS total_charged_cents INTEGER/i
+    ];
+
+    for (const pattern of expectedJobColumnPatterns) {
+      const idx = executedSql.findIndex((sql) => pattern.test(sql));
+      expect(idx).toBeGreaterThan(quotesTableIdx);
+    }
+
+    // Must add idempotent unique constraint on reviews(job_id) AFTER CREATE TABLE reviews
+    const reviewsTableIdx = executedSql.findIndex((sql) => /CREATE TABLE IF NOT EXISTS reviews/i.test(sql));
+    expect(reviewsTableIdx).toBeGreaterThan(-1);
+    const reviewsUniqueIdx = executedSql.findIndex(
+      (sql) =>
+        /reviews_job_id_unique/i.test(sql) &&
+        /ADD CONSTRAINT reviews_job_id_unique UNIQUE \(job_id\)/i.test(sql)
+    );
+    expect(reviewsUniqueIdx).toBeGreaterThan(reviewsTableIdx);
+
     // Must idempotently seed all 7 launch services
     const seedCalls = query.mock.calls.filter(([sql]) =>
       /INSERT INTO services/i.test(sql) && /ON CONFLICT \(name\) DO NOTHING/i.test(sql)

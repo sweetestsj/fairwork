@@ -181,6 +181,17 @@ async function initializeDatabase() {
       END $$;
     `);
 
+    // Add idempotent assignment and settlement columns to jobs AFTER quotes table exists
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS accepted_quote_id UUID REFERENCES quotes(id);`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS assigned_pro_id UUID REFERENCES pros(user_id);`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP;`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP;`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS agreed_amount_cents INTEGER;`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS platform_fee_cents INTEGER;`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS tip_cents INTEGER DEFAULT 0;`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS pro_payout_cents INTEGER;`);
+    await query(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS total_charged_cents INTEGER;`);
+
     // Create reviews table
     await query(`
       CREATE TABLE IF NOT EXISTS reviews (
@@ -192,6 +203,19 @@ async function initializeDatabase() {
         comment TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
+    `);
+
+    // Add unique constraint to enforce 1 verified review per completed job
+    await query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'reviews_job_id_unique'
+        ) THEN
+          ALTER TABLE reviews ADD CONSTRAINT reviews_job_id_unique UNIQUE (job_id);
+        END IF;
+      END $$;
     `);
 
     // Idempotently seed the 7 launch services from PRODUCT.md
