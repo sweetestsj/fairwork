@@ -24,6 +24,7 @@ services:
     build: ./backend
     environment:
       NODE_ENV: development
+      ENABLE_DEV_TEST_ACCOUNTS: "true"
       DATABASE_URL: postgresql://fairwork_user:fairwork_password@db:5432/fairwork
     depends_on:
       db:

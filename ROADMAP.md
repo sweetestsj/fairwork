@@ -81,3 +81,31 @@ Goal: Transparent merit-ranked Pro discovery (zero paid placement), Bidro-style 
 | **M5.2** | Frontend Merit-Ranked Pro Directory (`/pros` displaying rank signals: Verified COI badge, rating, completed jobs, service category filter) | `frontend/src/components/ProsDirectory.tsx`, `frontend/src/components/Navigation.tsx`, `frontend/src/App.tsx`, `frontend/src/test/ProsDirectory.test.tsx` | `<= 240` | M5.1 |
 | **M5.3** | Bidro-Style Home Landing Page (Denton County hero, 7 launch service quick-start cards linking to `/jobs/new`, zero-lead-fee & merit-ranking breakdown) | `frontend/src/components/Home.tsx`, `frontend/src/components/Home.css`, `frontend/src/test/Home.test.tsx` | `<= 230` | M1.2, M5.2 |
 | **M5.4** | Local Docker Compose E2E Smoke Script (`ops/scripts/smoke-e2e.sh` running register -> post job -> verify pro -> quote -> accept -> complete -> review -> ranked directory against live Compose stack) | `ops/scripts/smoke-e2e.sh`, `README.md` | `<= 200` | M5.1 *(parallelizable with M5.3)* |
+
+---
+
+## Sprint 3 — Functional Completeness, Dev Test Accounts & Single-Page Admin Console
+
+### M6 — Dev/Staging Test Accounts & Single-Page Admin Console
+
+Goal: Instant local/staging testability across all 3 user roles (`admin/admin`, `homeowner1/homeowner1`, `pro1/pro1`, `pro2/pro2`) and a dedicated 1-page `/admin` console for platform KPIs, COI verification approvals, recent activity, service catalog CRUD, and job moderation.
+
+| Slice | Title | Key Scope | Depends On |
+| --- | --- | --- | --- |
+| **M6.1** | Dev/Staging Test Accounts & Short Login Aliases | Idempotent non-prod seeder (`ENABLE_DEV_TEST_ACCOUNTS=true`, strictly off in production) for `admin/admin`, `homeowner1/homeowner1`, `pro1/pro1` (verified), `pro2/pro2` (pending COI) + sample Denton jobs; username/email login support in `authController` & `LoginForm` | M5 |
+| **M6.2** | Admin Overview, Pro Queue, Job Moderation & Service CRUD Backend | `requireAdmin`-protected `GET /api/admin/overview` (KPIs + recent activity), `GET /api/admin/pros` (pending-first COI queue), `GET`/`DELETE /api/admin/jobs`, and `POST`/`PUT`/`DELETE /api/admin/services` | M6.1 |
+| **M6.3** | Single-Page Admin Console (`/admin`) | Dedicated `/admin` dashboard (auto-routed for `role === 'admin'`), KPI cards, 1-click Pro COI Approve/Revoke queue, recent activity feed, service catalog CRUD, and job moderation | M6.2 |
+
+### M7 — Complete Core CRUD for Pros & Homeowners
+
+Goal: Close all remaining everyday CRUD gaps for Pros and Homeowners.
+
+| Slice | Title | Key Scope | Depends On |
+| --- | --- | --- | --- |
+| **M7.1** | Missing Quote, Review, Profile & Pro Specialty CRUD Backend | `PUT`/`DELETE /api/quotes/:id` (Pro edit/withdraw active quote), `POST /api/quotes/:id/decline` (Homeowner decline quote), `GET /api/jobs/:jobId/review` (persist submitted review across reloads), `phone`/`address` profile fields + `PUT /api/auth/password`, and Pro `service_categories`/`bio`/`service_area` | M6.1 |
+| **M7.2** | Missing Pro & Homeowner CRUD UI | Pro quote edit/withdraw, Pro Active Jobs & Payouts/Tips ledger, Pro specialties/bio editor, Homeowner Edit/Cancel directly on `/jobs/:id`, explicit Decline on `QuoteComparison`, persisted review display on reload, and `phone`/`address`/Change Password on `/profile` | M7.1 |
+
+### M8 — Post-M7 Backlog
+- **M8.1:** Job-scoped Q&A / Messaging thread between Homeowner and quoting/hired Pro on `/jobs/:id`.
+- **M8.2:** Job photo attachments (1–3 photos via local `storage.js`).
+- **M8.3:** Human-on-the-Loop Automation (`Merger-y` deterministic auto-merger with `needs-human-review` escalation + `Tester-y` Milestone Test-Ready Digest).

@@ -64,6 +64,53 @@ class Service {
     }
   }
 
+  // Update an existing service
+  static async updateService(id, serviceData) {
+    const { name, description, category, estimated_duration } = serviceData;
+
+    try {
+      const result = await query(
+        `UPDATE services
+         SET name = $1, description = $2, category = $3, estimated_duration = $4
+         WHERE id = $5
+         RETURNING id, name, description, category, estimated_duration, created_at`,
+        [name, description, category, estimated_duration, id]
+      );
+
+      if (!result.rows || result.rows.length === 0) {
+        return null;
+      }
+
+      return result.rows[0];
+    } catch (error) {
+      if (error && error.code === '23505') {
+        throw error;
+      }
+      throw new Error(`Failed to update service: ${error.message}`);
+    }
+  }
+
+  // Delete a service by ID
+  static async deleteService(id) {
+    try {
+      const result = await query(
+        'DELETE FROM services WHERE id = $1 RETURNING id, name, category',
+        [id]
+      );
+
+      if (!result.rows || result.rows.length === 0) {
+        return null;
+      }
+
+      return result.rows[0];
+    } catch (error) {
+      if (error && error.code === '23503') {
+        throw error;
+      }
+      throw new Error(`Failed to delete service: ${error.message}`);
+    }
+  }
+
   // Validate service data
   static validateServiceData(serviceData) {
     const { name, description, category, estimated_duration } = serviceData;
