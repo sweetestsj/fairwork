@@ -1,12 +1,24 @@
 import axios from 'axios';
-import { ChangeEvent, FormEvent, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ShieldCheck, UserPlus } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/api';
 import type { ApiErrorResponse, User, UserRole } from '../types/api';
-import './RegisterForm.css';
+import {
+  Alert,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Input,
+  Select,
+} from './ui';
 
-interface RegisterFormProps {
-  onRegister: (user: User) => void;
+export interface RegisterFormProps {
+  onRegister?: (user: User) => void;
 }
 
 interface RegisterFormState {
@@ -14,20 +26,34 @@ interface RegisterFormState {
   email: string;
   password: string;
   confirmPassword: string;
-  role: UserRole;
+  role: 'homeowner' | 'pro';
 }
 
-const RegisterForm = ({ onRegister }: RegisterFormProps) => {
+const getInitialRole = (roleParam: string | null): 'homeowner' | 'pro' => {
+  return roleParam === 'pro' ? 'pro' : 'homeowner';
+};
+
+const RegisterForm = ({ onRegister }: RegisterFormProps = {}) => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { login } = useAuth();
+  const roleParam = searchParams.get('role');
+
   const [formData, setFormData] = useState<RegisterFormState>({
     name: '',
     email: '',
     password: '',
     confirmPassword: '',
-    role: 'homeowner',
+    role: getInitialRole(roleParam),
   });
   const [error, setError] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (roleParam === 'pro' || roleParam === 'homeowner') {
+      setFormData((prev) => ({ ...prev, role: roleParam }));
+    }
+  }, [roleParam]);
 
   const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -53,11 +79,11 @@ const RegisterForm = ({ onRegister }: RegisterFormProps) => {
         name: formData.name,
         email: formData.email,
         password: formData.password,
-        role: formData.role,
+        role: formData.role as UserRole,
       });
-      localStorage.setItem('token', response.token);
-      onRegister(response.user);
-      navigate('/profile');
+      login(response.token, response.user);
+      onRegister?.(response.user);
+      navigate('/dashboard');
     } catch (err) {
       if (axios.isAxiosError<ApiErrorResponse>(err) && err.response?.data) {
         setError(
@@ -70,72 +96,120 @@ const RegisterForm = ({ onRegister }: RegisterFormProps) => {
       } else {
         setError('An unknown error occurred during registration');
       }
-      console.error('Registration error:', err);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="register-form">
-      <h1>Register</h1>
-      {error && <div className="error-message">{error}</div>}
-      <form onSubmit={handleSubmit}>
-        <div className="form-group">
-          <label htmlFor="name">Full Name</label>
-          <input
-            type="text"
-            id="name"
-            name="name"
-            value={formData.name}
-            onChange={handleChange}
-            required
-          />
-        </div>
-        <div className="form-group">
-          <label htmlFor="email">Email</label>
-          <input
-            type="email"
-            id="email"
-            name="email"
-            value={formData.email}
-            onChange={handleChange}
-            required
-          />
-        </div>
-        <div className="form-group">
-          <label htmlFor="role">Account Type</label>
-          <select id="role" name="role" value={formData.role} onChange={handleChange}>
-            <option value="homeowner">Homeowner</option>
-            <option value="pro">Service Pro</option>
-          </select>
-        </div>
-        <div className="form-group">
-          <label htmlFor="password">Password</label>
-          <input
-            type="password"
-            id="password"
-            name="password"
-            value={formData.password}
-            onChange={handleChange}
-            required
-          />
-        </div>
-        <div className="form-group">
-          <label htmlFor="confirmPassword">Confirm Password</label>
-          <input
-            type="password"
-            id="confirmPassword"
-            name="confirmPassword"
-            value={formData.confirmPassword}
-            onChange={handleChange}
-            required
-          />
-        </div>
-        <button type="submit" disabled={loading}>
-          {loading ? 'Registering...' : 'Register'}
-        </button>
-      </form>
+    <div className="fw-container flex min-h-[calc(100vh-10rem)] items-center justify-center py-12">
+      <div className="w-full max-w-md">
+        <Card>
+          <CardHeader className="text-center">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-900 text-white shadow-sm">
+              <ShieldCheck className="h-6 w-6 text-trust-400" aria-hidden="true" />
+            </div>
+            <CardTitle className="text-2xl">Create your FairWork account</CardTitle>
+            <CardDescription>
+              {formData.role === 'pro'
+                ? 'Join DFW Pros — bid free with $0 lead fees once your COI is verified.'
+                : 'Post Denton County home service jobs free and compare verified local quotes.'}
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent className="pt-2">
+            {error && (
+              <Alert variant="error" className="mb-5">
+                {error}
+              </Alert>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <Input
+                label="Full Name"
+                type="text"
+                id="name"
+                name="name"
+                autoComplete="name"
+                placeholder="Jordan Miller"
+                value={formData.name}
+                onChange={handleChange}
+                required
+              />
+
+              <Input
+                label="Email"
+                type="email"
+                id="email"
+                name="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={formData.email}
+                onChange={handleChange}
+                required
+              />
+
+              <Select
+                label="Account Type"
+                id="role"
+                name="role"
+                value={formData.role}
+                onChange={handleChange}
+                hint={
+                  formData.role === 'pro'
+                    ? 'You can upload your Certificate of Insurance and business info right after sign-up.'
+                    : 'Free to post jobs and compare transparent local bids.'
+                }
+                options={[
+                  { value: 'homeowner', label: 'Homeowner — Post jobs & hire local pros' },
+                  { value: 'pro', label: 'Service Pro — Bid free ($0 lead fees)' },
+                ]}
+              />
+
+              <Input
+                label="Password"
+                type="password"
+                id="password"
+                name="password"
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+                value={formData.password}
+                onChange={handleChange}
+                required
+              />
+
+              <Input
+                label="Confirm Password"
+                type="password"
+                id="confirmPassword"
+                name="confirmPassword"
+                autoComplete="new-password"
+                placeholder="Re-enter your password"
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                required
+              />
+
+              <Button
+                type="submit"
+                fullWidth
+                size="lg"
+                isLoading={loading}
+                leftIcon={<UserPlus className="h-4 w-4" />}
+              >
+                {loading ? 'Creating Account...' : 'Register'}
+              </Button>
+            </form>
+
+            <p className="mt-6 text-center text-sm text-slate-600">
+              Already have an account?{' '}
+              <Link to="/login" className="font-semibold text-brand-800 hover:text-brand-950">
+                Log in
+              </Link>
+            </p>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 };

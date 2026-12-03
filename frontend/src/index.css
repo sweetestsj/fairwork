@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --fw-brand-primary: #0f2744;
+  --fw-brand-secondary: #1f457a;
+  --fw-trust-accent: #059669;
+  --fw-warm-highlight: #d97706;
+  --fw-surface-canvas: #f8fafc;
+  --fw-surface-card: #ffffff;
+  --fw-border-subtle: #e2e8f0;
+  --fw-text-primary: #0f172a;
+  --fw-text-muted: #475569;
+  --fw-radius-card: 0.875rem;
+  --fw-radius-control: 0.625rem;
+}
+
+@layer base {
+  html {
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+    color: var(--fw-text-primary);
+    background-color: var(--fw-surface-canvas);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--fw-surface-canvas);
+    color: var(--fw-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.02em;
+  }
+}
+
+@layer components {
+  .fw-container {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+
+  .fw-section {
+    @apply py-14 sm:py-20;
+  }
+
+  .fw-focus-ring {
+    @apply focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2;
+  }
+}
