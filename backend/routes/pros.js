@@ -10,6 +10,43 @@ const multer = require('multer');
 
 const uploadDir = path.join(__dirname, '../uploads');
 
+const ALLOWED_MIME_TO_EXTS = {
+  'application/pdf': ['.pdf'],
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/png': ['.png'],
+};
+
+const INVALID_FILE_TYPE_MESSAGE = 'Invalid file type. Only PDF, JPG, and PNG files are allowed.';
+
+function getValidatedExtension(file) {
+  if (!file || !Object.prototype.hasOwnProperty.call(ALLOWED_MIME_TO_EXTS, file.mimetype)) {
+    return null;
+  }
+  const allowedExts = ALLOWED_MIME_TO_EXTS[file.mimetype];
+  const rawExt = path.extname(file.originalname || '').toLowerCase();
+  const matchedExt = allowedExts.find((allowed) => allowed === rawExt);
+  return matchedExt || null;
+}
+
+async function cleanupUploadedFiles(filesObj) {
+  if (!filesObj || typeof filesObj !== 'object') {
+    return;
+  }
+  const filePaths = [];
+  for (const fileList of Object.values(filesObj)) {
+    if (Array.isArray(fileList)) {
+      for (const file of fileList) {
+        if (file && file.path) {
+          filePaths.push(file.path);
+        }
+      }
+    }
+  }
+  await Promise.all(
+    filePaths.map((filePath) => fs.promises.unlink(filePath).catch(() => {}))
+  );
+}
+
 // Configure multer for file uploads using canonical backend/uploads directory
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
@@ -21,9 +58,12 @@ const storage = multer.diskStorage({
     }
   },
   filename: function (req, file, cb) {
+    const safeExt = getValidatedExtension(file);
+    if (!safeExt) {
+      return cb(new Error(INVALID_FILE_TYPE_MESSAGE));
+    }
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    cb(null, `${file.fieldname}-${uniqueSuffix}${ext}`);
+    cb(null, `${file.fieldname}-${uniqueSuffix}${safeExt}`);
   }
 });
 
@@ -33,13 +73,11 @@ const upload = multer({
     fileSize: 5 * 1024 * 1024 // 5MB limit
   },
   fileFilter: function (req, file, cb) {
-    // Accept only PDF, JPG, and PNG files
-    if (file.mimetype === 'application/pdf' ||
-        file.mimetype === 'image/jpeg' ||
-        file.mimetype === 'image/png') {
+    // Accept only PDF, JPG, and PNG files whose MIME type and extension both match the allowlist
+    if (getValidatedExtension(file)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid file type. Only PDF, JPG, and PNG files are allowed.'));
+      cb(new Error(INVALID_FILE_TYPE_MESSAGE));
     }
   }
 });
@@ -48,8 +86,9 @@ const uploadCredentialFiles = (req, res, next) => {
   upload.fields([
     { name: 'certificate_of_insurance', maxCount: 1 },
     { name: 'business_registration', maxCount: 1 }
-  ])(req, res, (err) => {
+  ])(req, res, async (err) => {
     if (err) {
+      await cleanupUploadedFiles(req.files);
       return res.status(400).json({
         error: 'File upload failed',
         message: err.message

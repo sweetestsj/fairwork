@@ -1,3 +1,4 @@
+const fs = require('fs');
 const Pro = require('../models/Pro');
 
 // Get pro profile endpoint
@@ -109,13 +110,14 @@ const updateProProfile = async (req, res) => {
 
 // Upload pro credentials endpoint
 const uploadCredentials = async (req, res) => {
+  // Extract file paths from the request
+  const certificateOfInsurance = req.files?.certificate_of_insurance?.[0]?.path || null;
+  const businessRegistration = req.files?.business_registration?.[0]?.path || null;
+  const uploadedPaths = [certificateOfInsurance, businessRegistration].filter(Boolean);
+
   try {
     // The user is already authenticated via middleware
     const userId = req.user.id;
-
-    // Extract file paths from the request
-    const certificateOfInsurance = req.files?.certificate_of_insurance?.[0]?.path || null;
-    const businessRegistration = req.files?.business_registration?.[0]?.path || null;
 
     if (!certificateOfInsurance && !businessRegistration) {
       return res.status(400).json({
@@ -133,6 +135,11 @@ const uploadCredentials = async (req, res) => {
     });
   } catch (error) {
     console.error('Credential upload error:', error);
+
+    // Clean up newly uploaded files so failed DB updates do not leave orphaned files on disk
+    await Promise.all(
+      uploadedPaths.map((filePath) => fs.promises.unlink(filePath).catch(() => {}))
+    );
 
     // Handle database connection errors
     if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {

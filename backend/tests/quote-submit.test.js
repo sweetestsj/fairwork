@@ -267,4 +267,95 @@ describe('Quote Submission API (POST /api/jobs/:jobId/quotes)', () => {
 
     expect(response.body.error).toBe('Duplicate quote');
   });
+
+  it('should return 409 Conflict when concurrent INSERT INTO quotes throws Postgres 23505', async () => {
+    db.query.mockImplementation((sql) => {
+      if (sql.includes('FROM jobs j')) {
+        return Promise.resolve({
+          rows: [{
+            id: validJobId,
+            homeowner_id: validHomeownerId,
+            title: 'Test Job',
+            status: 'open'
+          }]
+        });
+      }
+      if (sql.includes('FROM pros WHERE user_id')) {
+        return Promise.resolve({
+          rows: [{
+            user_id: validProId,
+            business_name: 'Test Pro',
+            verified: true
+          }]
+        });
+      }
+      if (sql.includes('SELECT id FROM quotes')) {
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes('INSERT INTO quotes')) {
+        const pgErr = new Error('duplicate key value violates unique constraint "quotes_job_id_pro_id_unique"');
+        pgErr.code = '23505';
+        return Promise.reject(pgErr);
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 125.00,
+        description: 'Concurrent duplicate bid'
+      })
+      .expect(409);
+
+    expect(response.body.success).toBe(false);
+    expect(response.body.error).toBe('Duplicate quote');
+  });
+
+  it('should return 503 Service unavailable when INSERT INTO quotes throws ENOTFOUND', async () => {
+    db.query.mockImplementation((sql) => {
+      if (sql.includes('FROM jobs j')) {
+        return Promise.resolve({
+          rows: [{
+            id: validJobId,
+            homeowner_id: validHomeownerId,
+            title: 'Test Job',
+            status: 'open'
+          }]
+        });
+      }
+      if (sql.includes('FROM pros WHERE user_id')) {
+        return Promise.resolve({
+          rows: [{
+            user_id: validProId,
+            business_name: 'Test Pro',
+            verified: true
+          }]
+        });
+      }
+      if (sql.includes('SELECT id FROM quotes')) {
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes('INSERT INTO quotes')) {
+        const netErr = new Error('getaddrinfo ENOTFOUND postgres');
+        netErr.code = 'ENOTFOUND';
+        netErr.syscall = 'getaddrinfo';
+        return Promise.reject(netErr);
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 125.00,
+        description: 'DB unreachable bid'
+      })
+      .expect(503);
+
+    expect(response.body.success).toBe(false);
+    expect(response.body.error).toBe('Service unavailable');
+  });
 });

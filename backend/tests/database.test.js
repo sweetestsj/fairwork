@@ -27,6 +27,7 @@ describe('Database Connection & Schema Init', () => {
     const mockPoolConnect = jest.fn().mockResolvedValue(fakeClient);
     const mockPoolQuery = jest.fn().mockResolvedValue({ rows: [] });
 
+    let actualDb;
     jest.isolateModules(() => {
       jest.doMock('pg', () => ({
         Pool: jest.fn(() => ({
@@ -35,16 +36,16 @@ describe('Database Connection & Schema Init', () => {
         }))
       }));
 
-      const actualDb = jest.requireActual('../config/database');
-      expect(typeof actualDb.query).toBe('function');
-      expect(typeof actualDb.connect).toBe('function');
-      expect(actualDb.pool).toBeDefined();
-
-      return actualDb.connect().then((client) => {
-        expect(mockPoolConnect).toHaveBeenCalledTimes(1);
-        expect(client).toBe(fakeClient);
-      });
+      actualDb = jest.requireActual('../config/database');
     });
+
+    expect(typeof actualDb.query).toBe('function');
+    expect(typeof actualDb.connect).toBe('function');
+    expect(actualDb.pool).toBeDefined();
+
+    const client = await actualDb.connect();
+    expect(mockPoolConnect).toHaveBeenCalledTimes(1);
+    expect(client).toBe(fakeClient);
   });
 
   it('should initialize schema idempotently without DROP TABLE, ensure quotes.status exists, and seed 7 launch services', async () => {

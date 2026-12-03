@@ -2,6 +2,22 @@
 
 const Job = require('../models/job');
 
+function parseStrictBudget(budget) {
+  if (
+    typeof budget === 'boolean' ||
+    Array.isArray(budget) ||
+    (typeof budget !== 'number' && typeof budget !== 'string') ||
+    (typeof budget === 'string' && budget.trim() === '')
+  ) {
+    return null;
+  }
+  const parsedBudget = Number(budget);
+  if (Number.isNaN(parsedBudget) || !Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+    return null;
+  }
+  return parsedBudget;
+}
+
 class JobController {
   constructor(db) {
     this.jobModel = new Job(db);
@@ -26,7 +42,16 @@ class JobController {
         const parsedMax = parseFloat(maxPrice);
         if (!Number.isNaN(parsedMax)) filters.maxPrice = parsedMax;
       }
-      if (datePosted) filters.datePosted = datePosted;
+      if (datePosted) {
+        const parsedDate = new Date(datePosted);
+        if (Number.isNaN(parsedDate.getTime())) {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid datePosted filter'
+          });
+        }
+        filters.datePosted = datePosted;
+      }
       if (status) filters.status = status;
       const resolvedHomeownerId = homeownerId || homeowner_id;
       if (resolvedHomeownerId) filters.homeownerId = resolvedHomeownerId;
@@ -55,7 +80,8 @@ class JobController {
     } catch (error) {
       // Ensure error.message is properly handled to prevent null reference
       const errorMessage = error && typeof error.message === 'string' ? error.message : 'An unknown error occurred';
-      res.status(500).json({
+      const statusCode = error && error.statusCode === 400 ? 400 : 500;
+      res.status(statusCode).json({
         success: false,
         message: errorMessage
       });
@@ -186,16 +212,14 @@ class JobController {
 
       // Validate optional budget
       let parsedBudget = budget;
-      if (budget !== undefined && budget !== null && budget !== '') {
-        parsedBudget = Number(budget);
-        if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+      if (budget !== undefined && budget !== null) {
+        parsedBudget = parseStrictBudget(budget);
+        if (parsedBudget === null) {
           return res.status(400).json({
             success: false,
-            message: 'Budget must be a valid non-negative number'
+            message: 'Budget must be a valid positive number'
           });
         }
-      } else if (budget === '') {
-        parsedBudget = null;
       }
 
       // Validate optional location
@@ -299,14 +323,14 @@ class JobController {
       }
 
       if (budget !== undefined) {
-        if (budget === null || budget === '') {
+        if (budget === null) {
           updatePayload.budget = null;
         } else {
-          const parsedBudget = Number(budget);
-          if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+          const parsedBudget = parseStrictBudget(budget);
+          if (parsedBudget === null) {
             return res.status(400).json({
               success: false,
-              message: 'Budget must be a valid non-negative number'
+              message: 'Budget must be a valid positive number'
             });
           }
           updatePayload.budget = parsedBudget;
@@ -386,6 +410,13 @@ class JobController {
       }
 
       const cancelledJob = await this.jobModel.deleteJob(id);
+
+      if (!cancelledJob) {
+        return res.status(400).json({
+          success: false,
+          message: 'Only open jobs can be cancelled'
+        });
+      }
 
       res.json({
         success: true,

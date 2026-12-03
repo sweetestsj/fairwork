@@ -29,6 +29,13 @@ const JOB_SELECT_COLUMNS = `
   JOIN services s ON j.service_id = s.id
 `;
 
+function wrapDbError(prefix, error) {
+  const wrapped = new Error(`${prefix}: ${error.message}`);
+  wrapped.code = error.code;
+  wrapped.syscall = error.syscall;
+  return wrapped;
+}
+
 class Job {
   constructor(db) {
     this.db = db;
@@ -119,6 +126,11 @@ class Job {
     // Filter by date posted
     if (filters.datePosted) {
       const date = new Date(filters.datePosted);
+      if (Number.isNaN(date.getTime())) {
+        const err = new Error('Invalid datePosted filter');
+        err.statusCode = 400;
+        throw err;
+      }
       whereClauses.push(`DATE(j.created_at) = $${paramIndex}`);
       params.push(date.toISOString().split('T')[0]);
       paramIndex++;
@@ -134,7 +146,7 @@ class Job {
       const result = await this.db.query(query, params);
       return result.rows;
     } catch (error) {
-      throw new Error(`Error fetching jobs: ${error.message}`);
+      throw wrapDbError('Error fetching jobs', error);
     }
   }
 
@@ -149,7 +161,7 @@ class Job {
       const result = await this.db.query(query, [id]);
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Error fetching job: ${error.message}`);
+      throw wrapDbError('Error fetching job', error);
     }
   }
 
@@ -177,7 +189,7 @@ class Job {
       ]);
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Error creating job: ${error.message}`);
+      throw wrapDbError('Error creating job', error);
     }
   }
 
@@ -238,7 +250,7 @@ class Job {
       const result = await this.db.query(query, params);
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Error updating job: ${error.message}`);
+      throw wrapDbError('Error updating job', error);
     }
   }
 
@@ -255,7 +267,7 @@ class Job {
       const result = await this.db.query(query, [id]);
       return (result && result.rows && result.rows[0]) || null;
     } catch (error) {
-      throw new Error(`Error deleting job: ${error.message}`);
+      throw wrapDbError('Error deleting job', error);
     }
   }
 }

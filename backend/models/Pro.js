@@ -1,5 +1,12 @@
 const { query } = require('../config/database');
 
+function wrapDbError(prefix, error) {
+  const wrapped = new Error(`${prefix}: ${error.message}`);
+  wrapped.code = error.code;
+  wrapped.syscall = error.syscall;
+  return wrapped;
+}
+
 class Pro {
   // Get pro profile by user ID
   static async getProProfile(userId) {
@@ -15,7 +22,7 @@ class Pro {
 
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Failed to get pro profile: ${error.message}`);
+      throw wrapDbError('Failed to get pro profile', error);
     }
   }
 
@@ -45,7 +52,7 @@ class Pro {
 
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Failed to upsert pro profile: ${error.message}`);
+      throw wrapDbError('Failed to upsert pro profile', error);
     }
   }
 
@@ -70,7 +77,7 @@ class Pro {
 
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Failed to update credentials: ${error.message}`);
+      throw wrapDbError('Failed to update credentials', error);
     }
   }
 
@@ -88,7 +95,7 @@ class Pro {
 
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Failed to verify pro credentials: ${error.message}`);
+      throw wrapDbError('Failed to verify pro credentials', error);
     }
   }
 }

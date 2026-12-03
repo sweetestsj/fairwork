@@ -1,5 +1,12 @@
 // Quote model for FairWork marketplace
 
+function wrapDbError(prefix, error) {
+  const wrapped = new Error(`${prefix}: ${error.message}`);
+  wrapped.code = error.code;
+  wrapped.syscall = error.syscall;
+  return wrapped;
+}
+
 class Quote {
   constructor(db) {
     this.db = db;
@@ -17,7 +24,7 @@ class Quote {
       const result = await this.db.query(query, [jobId, proId, amount, description]);
       return result.rows[0];
     } catch (error) {
-      throw new Error(`Error creating quote: ${error.message}`);
+      throw wrapDbError('Error creating quote', error);
     }
   }
 
@@ -33,7 +40,7 @@ class Quote {
       const result = await this.db.query(query, [jobId, proId]);
       return result.rows.length > 0;
     } catch (error) {
-      throw new Error(`Error checking active quote: ${error.message}`);
+      throw wrapDbError('Error checking active quote', error);
     }
   }
 }

@@ -89,6 +89,131 @@ describe('Pro Credentials & Verification Status API', () => {
       expect(db.query).not.toHaveBeenCalled();
     });
 
+    it('should reject MIME-spoofed malware.exe with Content-Type application/pdf as 400 JSON and write 0 files', async () => {
+      const beforeFiles = fs.existsSync(EXPECTED_UPLOAD_DIR)
+        ? fs.readdirSync(EXPECTED_UPLOAD_DIR)
+        : [];
+
+      const response = await request(server)
+        .post('/api/pros/credentials')
+        .set('Authorization', `Bearer ${proToken}`)
+        .attach('certificate_of_insurance', Buffer.from('MZ spoofed executable'), {
+          filename: 'malware.exe',
+          contentType: 'application/pdf'
+        })
+        .expect(400);
+
+      expect(response.headers['content-type']).toMatch(/application\/json/);
+      expect(response.body).toHaveProperty('error', 'File upload failed');
+      expect(response.body.message).toMatch(/Only PDF, JPG, and PNG/i);
+      expect(db.query).not.toHaveBeenCalled();
+
+      const afterFiles = fs.existsSync(EXPECTED_UPLOAD_DIR)
+        ? fs.readdirSync(EXPECTED_UPLOAD_DIR)
+        : [];
+      expect(afterFiles).toEqual(beforeFiles);
+    });
+
+    it('should reject mismatched extension photo.png with Content-Type application/pdf as 400 JSON and write 0 files', async () => {
+      const beforeFiles = fs.existsSync(EXPECTED_UPLOAD_DIR)
+        ? fs.readdirSync(EXPECTED_UPLOAD_DIR)
+        : [];
+
+      const response = await request(server)
+        .post('/api/pros/credentials')
+        .set('Authorization', `Bearer ${proToken}`)
+        .attach('certificate_of_insurance', Buffer.from([0x89, 0x50, 0x4e, 0x47]), {
+          filename: 'photo.png',
+          contentType: 'application/pdf'
+        })
+        .expect(400);
+
+      expect(response.headers['content-type']).toMatch(/application\/json/);
+      expect(response.body).toHaveProperty('error', 'File upload failed');
+      expect(response.body.message).toMatch(/Only PDF, JPG, and PNG/i);
+      expect(db.query).not.toHaveBeenCalled();
+
+      const afterFiles = fs.existsSync(EXPECTED_UPLOAD_DIR)
+        ? fs.readdirSync(EXPECTED_UPLOAD_DIR)
+        : [];
+      expect(afterFiles).toEqual(beforeFiles);
+    });
+
+    it('should accept valid .jpg and .jpeg uploads with image/jpeg MIME type', async () => {
+      db.query.mockImplementationOnce(async (_sql, params) => {
+        const [uid, coiPath, regPath] = params;
+        expect(coiPath.startsWith(EXPECTED_UPLOAD_DIR)).toBe(true);
+        expect(regPath.startsWith(EXPECTED_UPLOAD_DIR)).toBe(true);
+        expect(path.extname(coiPath)).toBe('.jpg');
+        expect(path.extname(regPath)).toBe('.jpeg');
+        createdFiles.push(coiPath, regPath);
+
+        return {
+          rows: [{
+            user_id: uid,
+            certificate_of_insurance: coiPath,
+            business_registration: regPath,
+            verified: false
+          }]
+        };
+      });
+
+      const response = await request(server)
+        .post('/api/pros/credentials')
+        .set('Authorization', `Bearer ${proToken}`)
+        .attach('certificate_of_insurance', Buffer.from([0xff, 0xd8, 0xff, 0xe0]), {
+          filename: 'coi.jpg',
+          contentType: 'image/jpeg'
+        })
+        .attach('business_registration', Buffer.from([0xff, 0xd8, 0xff, 0xe0]), {
+          filename: 'registration.JPEG',
+          contentType: 'image/jpeg'
+        })
+        .expect(200);
+
+      expect(response.body).toHaveProperty('message', 'Credentials uploaded successfully');
+      expect(response.body.profile.verified).toBe(false);
+    });
+
+    it('should clean up newly uploaded files and return 503 when DB throws ENOTFOUND', async () => {
+      const beforeFiles = fs.existsSync(EXPECTED_UPLOAD_DIR)
+        ? fs.readdirSync(EXPECTED_UPLOAD_DIR)
+        : [];
+      let uploadedPath;
+
+      db.query.mockImplementationOnce(async (_sql, params) => {
+        uploadedPath = params[1];
+        const err = new Error('getaddrinfo ENOTFOUND postgres');
+        err.code = 'ENOTFOUND';
+        err.syscall = 'getaddrinfo';
+        throw err;
+      });
+
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const response = await request(server)
+          .post('/api/pros/credentials')
+          .set('Authorization', `Bearer ${proToken}`)
+          .attach('certificate_of_insurance', Buffer.from('%PDF-1.4 db fail test'), {
+            filename: 'coi.pdf',
+            contentType: 'application/pdf'
+          })
+          .expect(503);
+
+        expect(response.body).toHaveProperty('error', 'Service unavailable');
+      } finally {
+        consoleSpy.mockRestore();
+      }
+
+      expect(uploadedPath).toBeTruthy();
+      expect(fs.existsSync(uploadedPath)).toBe(false);
+
+      const afterFiles = fs.existsSync(EXPECTED_UPLOAD_DIR)
+        ? fs.readdirSync(EXPECTED_UPLOAD_DIR)
+        : [];
+      expect(afterFiles).toEqual(beforeFiles);
+    });
+
     it('should upload both credentials to canonical backend/uploads dir and upsert pros row', async () => {
       db.query.mockImplementationOnce(async (sql, params) => {
         expect(sql).toMatch(/INSERT INTO pros \(user_id, certificate_of_insurance, business_registration, verified\)/i);

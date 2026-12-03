@@ -10,6 +10,7 @@ const jwt = require('jsonwebtoken');
 const request = require('supertest');
 const app = require('../server');
 const db = require('../config/database');
+const Job = require('../models/job');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fairwork_secret_key';
 
@@ -158,6 +159,26 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
       expect(res.body.success).toBe(false);
       expect(db.query).not.toHaveBeenCalled();
     });
+
+    it.each([true, false, [], [100], '', '   ', 0, -50])(
+      'should reject non-numeric/coercible or non-positive budget (%p) with 400',
+      async (invalidBudget) => {
+        const res = await request(server)
+          .post('/api/jobs')
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({
+            service_id: serviceId,
+            title: 'Gutter Clean',
+            description: 'Single-story home gutters',
+            budget: invalidBudget
+          })
+          .expect(400);
+
+        expect(res.body.success).toBe(false);
+        expect(res.body.message).toMatch(/Budget/i);
+        expect(db.query).not.toHaveBeenCalled();
+      }
+    );
   });
 
   describe('GET /api/jobs & GET /api/jobs/:id', () => {
@@ -289,6 +310,25 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
         expect(res.body.data.homeowner_id).toBe(homeownerId);
       }
     );
+
+    it('should return 400 (not 500) when datePosted query param is invalid', async () => {
+      const res = await request(server)
+        .get('/api/jobs?datePosted=not-a-date')
+        .expect(400);
+
+      expect(res.body.success).toBe(false);
+      expect(res.body.message).toBe('Invalid datePosted filter');
+      expect(db.query).not.toHaveBeenCalled();
+    });
+
+    it('should throw a statusCode=400 error when Job.getAllJobs is called directly with invalid datePosted', async () => {
+      const jobModel = new Job(db);
+      await expect(jobModel.getAllJobs({ datePosted: 'not-a-date' })).rejects.toMatchObject({
+        message: 'Invalid datePosted filter',
+        statusCode: 400
+      });
+      expect(db.query).not.toHaveBeenCalled();
+    });
   });
 
   describe('PUT /api/jobs/:id', () => {
@@ -392,6 +432,25 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
         location: { address: '456 Elm St, Lewisville TX' }
       });
     });
+
+    it.each([true, false, [], [100], '', '   ', 0, -25])(
+      'should reject non-numeric/coercible or non-positive budget (%p) on PUT with 400',
+      async (invalidBudget) => {
+        db.query.mockResolvedValueOnce({
+          rows: [{ id: jobId, homeowner_id: homeownerId, status: 'open' }]
+        });
+
+        const res = await request(server)
+          .put(`/api/jobs/${jobId}`)
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({ budget: invalidBudget })
+          .expect(400);
+
+        expect(res.body.success).toBe(false);
+        expect(res.body.message).toMatch(/Budget/i);
+        expect(db.query).toHaveBeenCalledTimes(1);
+      }
+    );
   });
 
   describe('DELETE /api/jobs/:id', () => {
@@ -456,6 +515,26 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
         success: true,
         message: 'Job cancelled successfully',
         data: { id: jobId, status: 'cancelled' }
+      });
+    });
+
+    it('should return 400 (not 200 with data: null) when concurrent UPDATE affects 0 rows', async () => {
+      db.query
+        .mockResolvedValueOnce({
+          rows: [{ id: jobId, homeowner_id: homeownerId, status: 'open' }]
+        })
+        .mockResolvedValueOnce({
+          rows: []
+        });
+
+      const res = await request(server)
+        .delete(`/api/jobs/${jobId}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(400);
+
+      expect(res.body).toEqual({
+        success: false,
+        message: 'Only open jobs can be cancelled'
       });
     });
   });
