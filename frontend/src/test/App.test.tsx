@@ -1,13 +1,20 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import JobsList from '../components/JobsList';
 import LoginForm from '../components/LoginForm';
-import Profile from '../components/Profile';
+import Navigation from '../components/Navigation';
 import RegisterForm from '../components/RegisterForm';
 import ServicesList from '../components/ServicesList';
-import { authService, jobService, serviceService, userService } from '../services/api';
+import { AuthProvider } from '../context/AuthContext';
+import {
+  authService,
+  jobService,
+  proService,
+  serviceService,
+  userService,
+} from '../services/api';
 
 vi.mock('../services/api', () => ({
   api: {
@@ -21,6 +28,8 @@ vi.mock('../services/api', () => ({
   userService: {
     getProfile: vi.fn(),
     updateProfile: vi.fn(),
+    getVerificationStatus: vi.fn(),
+    uploadCredentials: vi.fn(),
   },
   serviceService: {
     getServices: vi.fn(),
@@ -30,54 +39,158 @@ vi.mock('../services/api', () => ({
     getJobs: vi.fn(),
     getJobById: vi.fn(),
     getJobsByCategory: vi.fn(),
+    createJob: vi.fn(),
+    updateJob: vi.fn(),
+    cancelJob: vi.fn(),
+  },
+  proService: {
+    getMyProfile: vi.fn(),
+    updateMyProfile: vi.fn(),
+    getVerificationStatus: vi.fn(),
+    uploadCredentials: vi.fn(),
+    getMyQuotes: vi.fn(),
   },
 }));
 
 const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true };
 
-describe('FairWork Frontend (Vite + React 18 + TypeScript)', () => {
+const LAUNCH_SERVICES = [
+  {
+    id: 'svc-1',
+    name: 'Pressure Washing',
+    description: 'Driveway and patio wash',
+    category: 'Exterior Cleaning',
+    estimated_duration: 120,
+  },
+  {
+    id: 'svc-2',
+    name: 'Window Cleaning',
+    description: 'Interior and exterior glass',
+    category: 'Exterior Cleaning',
+    estimated_duration: 90,
+  },
+  {
+    id: 'svc-3',
+    name: 'Junk Removal',
+    description: 'Garage and yard hauling',
+    category: 'Hauling & Cleanup',
+    estimated_duration: 90,
+  },
+  {
+    id: 'svc-4',
+    name: 'Drywall Patch & Repair',
+    description: 'Hole patching and texture match',
+    category: 'Interior Repair',
+    estimated_duration: 120,
+  },
+  {
+    id: 'svc-5',
+    name: 'Knob & Lock Install/Replace',
+    description: 'Deadbolts and smart locks',
+    category: 'Handyman & Hardware',
+    estimated_duration: 60,
+  },
+  {
+    id: 'svc-6',
+    name: 'Tree & Bush Trimming',
+    description: 'Branch pruning and hedge shaping',
+    category: 'Lawn & Yard',
+    estimated_duration: 120,
+  },
+  {
+    id: 'svc-7',
+    name: 'Gutter Cleaning',
+    description: 'Leaf clearing and downspout flush',
+    category: 'Exterior Cleaning',
+    estimated_duration: 90,
+  },
+];
+
+describe('FairWork Frontend (Bidro UI + Denton County Marketplace)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    window.history.pushState({}, '', '/');
   });
 
-  it('renders the home page and navigation links', () => {
+  it('renders the Denton County Bidro landing page with 7 launch services, dual CTAs, and FairWork Guarantee', async () => {
+    vi.mocked(serviceService.getServices).mockResolvedValueOnce({
+      success: true,
+      count: LAUNCH_SERVICES.length,
+      data: LAUNCH_SERVICES,
+    });
+
     render(<App />);
 
-    expect(screen.getByText('Welcome to FairWork Marketplace')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Services' })).toHaveAttribute('href', '/services');
-    expect(screen.getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '/jobs');
-    expect(screen.getByRole('link', { name: 'Login' })).toHaveAttribute('href', '/login');
-    expect(screen.getByRole('link', { name: 'Register' })).toHaveAttribute('href', '/register');
+    await waitFor(() => {
+      expect(serviceService.getServices).toHaveBeenCalledTimes(1);
+    });
+
+    expect(
+      screen.getByRole('heading', {
+        name: /hire verified denton county pros without the lead-fee markup/i,
+      })
+    ).toBeInTheDocument();
+
+    // Dual hero/footer CTAs
+    expect(screen.getAllByRole('link', { name: /post a job free/i })[0]).toHaveAttribute(
+      'href',
+      '/register'
+    );
+    expect(screen.getAllByRole('link', { name: /join as a verified pro/i })[0]).toHaveAttribute(
+      'href',
+      '/register?role=pro'
+    );
+
+    // Guest Navigation
+    expect(screen.getAllByRole('link', { name: 'Services' })[0]).toHaveAttribute('href', '/services');
+    expect(screen.getAllByRole('link', { name: 'Open Jobs' })[0]).toHaveAttribute('href', '/jobs');
+    expect(screen.getByRole('link', { name: 'Log In' })).toHaveAttribute('href', '/login');
+    expect(screen.getByRole('link', { name: 'Get Started' })).toHaveAttribute('href', '/register');
+
+    // All 7 canonical Denton County launch services
+    for (const svc of LAUNCH_SERVICES) {
+      expect(screen.getByText(svc.name)).toBeInTheDocument();
+    }
+
+    // FairWork Guarantee pillars
+    expect(screen.getByText('The FairWork Guarantee')).toBeInTheDocument();
+    expect(screen.getByText('$0 Lead Fees')).toBeInTheDocument();
+    expect(screen.getByText('Verified COI Pros')).toBeInTheDocument();
+    expect(screen.getByText('Pay Only on Approved Completion')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Transparent 6% Fee \(\$3 Min\) — 100% of Tips to the Pro/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /merit-only ranking \(zero paid placement\)/i })
+    ).toBeInTheDocument();
   });
 
-  it('renders canonical service fields from the backend API', async () => {
+  it('renders ServicesList with canonical fields and Post this Service CTA deep-linking to /jobs/new', async () => {
     vi.mocked(serviceService.getServices).mockResolvedValueOnce({
       success: true,
       count: 1,
-      data: [
-        {
-          id: 'svc-1',
-          name: 'Pressure Washing',
-          description: 'Driveway and patio wash',
-          category: 'Exterior Cleaning',
-          estimated_duration: 120,
-        },
-      ],
+      data: [LAUNCH_SERVICES[0]],
     });
 
-    render(<ServicesList />);
+    render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <ServicesList />
+      </MemoryRouter>
+    );
 
-    await waitFor(() => {
-      expect(screen.getByText('Pressure Washing')).toBeInTheDocument();
-    });
+    expect(await screen.findByText('Pressure Washing')).toBeInTheDocument();
     expect(screen.getByText('Driveway and patio wash')).toBeInTheDocument();
-    expect(screen.getByText('Category: Exterior Cleaning')).toBeInTheDocument();
-    expect(screen.getByText('Est. Duration: 120 mins')).toBeInTheDocument();
+    expect(screen.getByText('Exterior Cleaning')).toBeInTheDocument();
+    expect(screen.getByText('Est. 120 min')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /post this service/i })).toHaveAttribute(
+      'href',
+      '/jobs/new?serviceId=svc-1'
+    );
   });
 
-  it('filters jobs and resets all filters including status', async () => {
-    vi.mocked(jobService.getJobs).mockResolvedValueOnce({
+  it('renders JobsList with Denton County location formatting, status badges, and /jobs/:id links', async () => {
+    vi.mocked(jobService.getJobs).mockResolvedValue({
       success: true,
       count: 2,
       data: [
@@ -87,6 +200,7 @@ describe('FairWork Frontend (Vite + React 18 + TypeScript)', () => {
           description: 'Two-story home',
           category: 'Exterior Cleaning',
           budget: 180,
+          location: { city: 'Denton', zip: '76201' },
           status: 'open',
           created_at: '2026-11-20T12:00:00.000Z',
         },
@@ -96,70 +210,44 @@ describe('FairWork Frontend (Vite + React 18 + TypeScript)', () => {
           description: 'Small hole repair',
           category: 'Interior Repair',
           budget: 250,
+          location: 'Lewisville, TX',
           status: 'completed',
           created_at: '2026-11-21T12:00:00.000Z',
         },
       ],
     });
 
-    render(<JobsList />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Clean front gutters')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Patch garage drywall')).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText('Status:'), { target: { value: 'open' } });
-    expect(screen.getByText('Clean front gutters')).toBeInTheDocument();
-    expect(screen.queryByText('Patch garage drywall')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }));
-    expect(screen.getByText('Patch garage drywall')).toBeInTheDocument();
-  });
-
-  it('submits selected role during registration', async () => {
-    const onRegister = vi.fn();
-    vi.mocked(authService.register).mockResolvedValueOnce({
-      message: 'User registered successfully',
-      token: 'jwt-token',
-      user: {
-        id: 'user-1',
-        name: 'Jane Pro',
-        email: 'jane@example.com',
-        role: 'pro',
-      },
-    });
-
     render(
       <MemoryRouter future={ROUTER_FUTURE}>
-        <RegisterForm onRegister={onRegister} />
+        <JobsList />
       </MemoryRouter>
     );
 
-    fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Jane Pro' } });
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'jane@example.com' } });
-    fireEvent.change(screen.getByLabelText('Account Type'), { target: { value: 'pro' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
-    fireEvent.change(screen.getByLabelText('Confirm Password'), {
-      target: { value: 'password123' },
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Register' }));
-
-    await waitFor(() => {
-      expect(authService.register).toHaveBeenCalledWith({
-        name: 'Jane Pro',
-        email: 'jane@example.com',
-        password: 'password123',
-        role: 'pro',
-      });
-    });
-    expect(onRegister).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'user-1', role: 'pro' })
+    expect(await screen.findByText('Clean front gutters')).toBeInTheDocument();
+    expect(screen.getByText('Patch garage drywall')).toBeInTheDocument();
+    expect(screen.getByText('Denton, TX 76201')).toBeInTheDocument();
+    expect(screen.getByText('Lewisville, TX')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Clean front gutters' })).toHaveAttribute(
+      'href',
+      '/jobs/job-1'
     );
+
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'open' } });
+    await waitFor(() => {
+      expect(jobService.getJobs).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'open' })
+      );
+    });
+    expect(screen.getByText('Clean front gutters')).toBeInTheDocument();
+    expect(screen.queryByText('Patch garage drywall')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /clear filters/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Patch garage drywall')).toBeInTheDocument();
+    });
   });
 
-  it('logs in user and stores auth token', async () => {
+  it('logs in user, stores auth token, and redirects to /dashboard', async () => {
     const onLogin = vi.fn();
     vi.mocked(authService.login).mockResolvedValueOnce({
       message: 'Login successful',
@@ -173,45 +261,147 @@ describe('FairWork Frontend (Vite + React 18 + TypeScript)', () => {
     });
 
     render(
-      <MemoryRouter future={ROUTER_FUTURE}>
-        <LoginForm onLogin={onLogin} />
+      <MemoryRouter initialEntries={['/login']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<LoginForm onLogin={onLogin} />} />
+            <Route path="/dashboard" element={<div>Dashboard Route</div>} />
+          </Routes>
+        </AuthProvider>
       </MemoryRouter>
     );
 
-    fireEvent.change(screen.getByLabelText('Email'), {
+    fireEvent.change(screen.getByLabelText(/email/i), {
       target: { value: 'homeowner@example.com' },
     });
-    fireEvent.change(screen.getByLabelText('Password'), {
+    fireEvent.change(screen.getByLabelText(/password/i), {
       target: { value: 'password123' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+    fireEvent.click(screen.getByRole('button', { name: /log in/i }));
 
-    await waitFor(() => {
-      expect(onLogin).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'user-2', name: 'Denton Homeowner' })
-      );
-    });
+    expect(await screen.findByText('Dashboard Route')).toBeInTheDocument();
+    expect(onLogin).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-2', name: 'Denton Homeowner' })
+    );
     expect(localStorage.getItem('token')).toBe('login-jwt-token');
   });
 
-  it('loads and displays authenticated user profile', async () => {
-    localStorage.setItem('token', 'valid-token');
-    vi.mocked(userService.getProfile).mockResolvedValueOnce({
-      message: 'Profile retrieved successfully',
+  it('preselects pro role from ?role=pro during registration and redirects to /dashboard', async () => {
+    const onRegister = vi.fn();
+    vi.mocked(authService.register).mockResolvedValueOnce({
+      message: 'User registered successfully',
+      token: 'jwt-pro-token',
       user: {
-        id: 'user-2',
-        name: 'Denton Homeowner',
-        email: 'homeowner@example.com',
+        id: 'pro-1',
+        name: 'Jane Pro',
+        email: 'jane@example.com',
+        role: 'pro',
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/register?role=pro']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/register" element={<RegisterForm onRegister={onRegister} />} />
+            <Route path="/dashboard" element={<div>Pro Dashboard Route</div>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const roleSelect = screen.getByLabelText(/account type/i) as HTMLSelectElement;
+    expect(roleSelect.value).toBe('pro');
+
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Jane Pro' } });
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'jane@example.com' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'password123' } });
+    fireEvent.change(screen.getByLabelText(/confirm password/i), {
+      target: { value: 'password123' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /register/i }));
+
+    expect(await screen.findByText('Pro Dashboard Route')).toBeInTheDocument();
+    expect(authService.register).toHaveBeenCalledWith({
+      name: 'Jane Pro',
+      email: 'jane@example.com',
+      password: 'password123',
+      role: 'pro',
+    });
+    expect(onRegister).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'pro-1', role: 'pro' })
+    );
+    expect(localStorage.getItem('token')).toBe('jwt-pro-token');
+  });
+
+  it('handles ?role=PRO case-insensitively and safely rejects ?role=admin to homeowner', () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/register?role=PRO']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <RegisterForm />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const proSelect = screen.getByLabelText(/account type/i) as HTMLSelectElement;
+    expect(proSelect.value).toBe('pro');
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/register?role=admin']} future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <RegisterForm />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const adminFallbackSelect = screen.getByLabelText(/account type/i) as HTMLSelectElement;
+    expect(adminFallbackSelect.value).toBe('homeowner');
+  });
+
+  it('hydrates AuthContext from localStorage token via GET /api/auth/profile and clears invalid tokens', async () => {
+    localStorage.setItem('token', 'persisted-jwt');
+    vi.mocked(userService.getProfile).mockResolvedValueOnce({
+      message: 'OK',
+      user: {
+        id: 'home-1',
+        name: 'Sarah Homeowner',
+        email: 'sarah@denton.tx',
         role: 'homeowner',
       },
     });
 
-    render(<Profile />);
+    const { unmount } = render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <Navigation />
+        </AuthProvider>
+      </MemoryRouter>
+    );
 
-    await waitFor(() => {
-      expect(screen.getByText('Denton Homeowner')).toBeInTheDocument();
-    });
-    expect(screen.getByText('homeowner@example.com')).toBeInTheDocument();
-    expect(screen.getByText('homeowner')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Dashboard' })).toHaveAttribute(
+      'href',
+      '/dashboard'
+    );
+    expect(screen.getByRole('link', { name: /post a job/i })).toHaveAttribute('href', '/jobs/new');
+    expect(screen.getByRole('button', { name: /logout/i })).toBeInTheDocument();
+    unmount();
+
+    // Invalid/expired token should clear gracefully without crashing
+    localStorage.setItem('token', 'expired-jwt');
+    vi.mocked(userService.getProfile).mockRejectedValueOnce(new Error('Unauthorized'));
+    vi.mocked(proService.getVerificationStatus).mockReset();
+
+    render(
+      <MemoryRouter future={ROUTER_FUTURE}>
+        <AuthProvider>
+          <Navigation />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('link', { name: 'Log In' })).toBeInTheDocument();
+    expect(localStorage.getItem('token')).toBeNull();
   });
 });
