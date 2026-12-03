@@ -3,8 +3,7 @@
 const Job = require('../models/job');
 const Quote = require('../models/Quote');
 const Pro = require('../models/Pro');
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const { isValidUuid, parseStrictPositiveNumber } = require('../utils/validation');
 
 class QuoteController {
   constructor(db) {
@@ -30,9 +29,9 @@ class QuoteController {
       const proId = req.user.id;
       const { amount, description } = req.body || {};
 
-      // Validate required fields
-      const numericAmount = Number(amount);
-      if (amount === undefined || amount === null || amount === '' || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      // Validate required fields strictly (reject booleans, arrays, objects, whitespace strings, <= 0, NaN, Infinity)
+      const numericAmount = parseStrictPositiveNumber(amount);
+      if (numericAmount === null) {
         return res.status(400).json({
           success: false,
           error: 'Invalid amount',
@@ -294,7 +293,7 @@ class QuoteController {
 
     const quoteId = req.params.quoteId;
 
-    if (!quoteId || !UUID_REGEX.test(quoteId)) {
+    if (!isValidUuid(quoteId)) {
       return res.status(400).json({
         success: false,
         error: 'Invalid quote ID',
@@ -390,12 +389,21 @@ class QuoteController {
         [quote.job_id, quoteId]
       );
 
-      await client.query(
+      const jobUpdateResult = await client.query(
         `UPDATE jobs
-         SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1`,
-        [quote.job_id]
+         SET status = 'in_progress', accepted_quote_id = $2, assigned_pro_id = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND status = 'open'`,
+        [quote.job_id, quoteId, quote.pro_id]
       );
+
+      if (jobUpdateResult && jobUpdateResult.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          error: 'Job conflict',
+          message: 'Job is no longer open and cannot accept a quote'
+        });
+      }
 
       await client.query('COMMIT');
 

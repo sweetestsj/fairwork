@@ -188,6 +188,15 @@ describe('Jobs CRUD & Contract Stabilization API', () => {
         expect(sql).toMatch(/j\.service_id/i);
         expect(sql).toMatch(/s\.name AS service_name/i);
         expect(sql).toMatch(/j\.location/i);
+        expect(sql).toMatch(/j\.accepted_quote_id/i);
+        expect(sql).toMatch(/j\.assigned_pro_id/i);
+        expect(sql).toMatch(/j\.agreed_amount_cents/i);
+        expect(sql).toMatch(/j\.platform_fee_cents/i);
+        expect(sql).toMatch(/j\.tip_cents/i);
+        expect(sql).toMatch(/j\.pro_payout_cents/i);
+        expect(sql).toMatch(/j\.total_charged_cents/i);
+        expect(sql).toMatch(/j\.completed_at/i);
+        expect(sql).toMatch(/j\.paid_at/i);
         expect(sql).toMatch(/AS homeowner_name/i);
         expect(sql).toMatch(/AS provider_name/i);
         expect(sql).toMatch(/AS quote_count/i);

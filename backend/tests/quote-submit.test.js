@@ -203,6 +203,24 @@ describe('Quote Submission API (POST /api/jobs/:jobId/quotes)', () => {
     expect(response.body.error).toBe('Invalid amount');
   });
 
+  it.each([true, false, [], [150], {}, null, '', '   ', 0, 'NaN', 'Infinity'])(
+    'should strictly reject invalid/coercible quote amount (%p) with 400 Invalid amount',
+    async (invalidAmount) => {
+      const response = await request(server)
+        .post(`/api/jobs/${validJobId}/quotes`)
+        .set('Authorization', `Bearer ${proToken}`)
+        .send({
+          amount: invalidAmount,
+          description: 'Invalid amount bid'
+        })
+        .expect(400);
+
+      expect(response.body.success).toBe(false);
+      expect(response.body.error).toBe('Invalid amount');
+      expect(db.query).not.toHaveBeenCalled();
+    }
+  );
+
   it('should reject quote submission with empty description', async () => {
     const response = await request(server)
       .post(`/api/jobs/${validJobId}/quotes`)

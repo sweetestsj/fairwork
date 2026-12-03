@@ -1,4 +1,24 @@
 const { query } = require('../config/database');
+const { isValidUuid } = require('../utils/validation');
+
+const PUBLIC_PRO_SELECT_COLUMNS = `
+  SELECT
+    p.user_id,
+    COALESCE(
+      NULLIF(TRIM(u.name), ''),
+      NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''),
+      'Unknown Pro'
+    ) AS name,
+    p.business_name,
+    p.license_number,
+    p.verified,
+    p.rating,
+    p.completed_jobs,
+    COALESCE((SELECT COUNT(*)::int FROM reviews r WHERE r.reviewee_id = p.user_id), 0) AS review_count,
+    p.created_at
+  FROM pros p
+  JOIN users u ON p.user_id = u.id
+`;
 
 function wrapDbError(prefix, error) {
   const wrapped = new Error(`${prefix}: ${error.message}`);
@@ -7,8 +27,26 @@ function wrapDbError(prefix, error) {
   return wrapped;
 }
 
+function formatPublicPro(row) {
+  return {
+    user_id: row.user_id,
+    name: row.name ?? 'Unknown Pro',
+    business_name: row.business_name ?? null,
+    license_number: row.license_number ?? null,
+    verified: Boolean(row.verified),
+    rating: Number(row.rating ?? 0),
+    completed_jobs: Number(row.completed_jobs ?? 0),
+    review_count: Number(row.review_count ?? 0),
+    created_at: row.created_at ?? null
+  };
+}
+
 class Pro {
-  // Get pro profile by user ID
+  static formatPublicPro(row) {
+    return formatPublicPro(row);
+  }
+
+  // Get pro profile by user ID (authenticated owner / internal server use ONLY)
   static async getProProfile(userId) {
     try {
       const result = await query(
@@ -23,6 +61,99 @@ class Pro {
       return result.rows[0];
     } catch (error) {
       throw wrapDbError('Failed to get pro profile', error);
+    }
+  }
+
+  // List public pros strictly ranked by merit (zero paid placement) with optional filters
+  static async listPublicPros(filters = {}) {
+    const whereClauses = [];
+    const params = [];
+    let paramIndex = 1;
+
+    const category = typeof filters.category === 'string' ? filters.category.trim() : '';
+    const service = typeof filters.service === 'string' ? filters.service.trim() : '';
+    const searchQuery = typeof filters.q === 'string' ? filters.q.trim() : '';
+
+    if (category || service) {
+      const servicePredicates = [];
+
+      if (category) {
+        servicePredicates.push(`s.category ILIKE $${paramIndex}`);
+        params.push(`%${category}%`);
+        paramIndex++;
+      }
+
+      if (service) {
+        if (isValidUuid(service)) {
+          servicePredicates.push(`s.id = $${paramIndex}`);
+          params.push(service);
+        } else {
+          servicePredicates.push(`s.name ILIKE $${paramIndex}`);
+          params.push(`%${service}%`);
+        }
+        paramIndex++;
+      }
+
+      whereClauses.push(`
+        EXISTS (
+          SELECT 1
+          FROM jobs j
+          JOIN services s ON j.service_id = s.id
+          LEFT JOIN quotes q ON q.job_id = j.id AND q.pro_id = p.user_id
+          WHERE (q.pro_id = p.user_id OR j.assigned_pro_id = p.user_id)
+            AND ${servicePredicates.join(' AND ')}
+        )
+      `);
+    }
+
+    if (filters.verified === true) {
+      whereClauses.push('p.verified = TRUE');
+    } else if (filters.verified === false) {
+      whereClauses.push('p.verified = FALSE');
+    }
+
+    if (searchQuery) {
+      whereClauses.push(`(
+        COALESCE(p.business_name, '') ILIKE $${paramIndex}
+        OR COALESCE(u.name, '') ILIKE $${paramIndex}
+        OR COALESCE(TRIM(CONCAT(u.first_name, ' ', u.last_name)), '') ILIKE $${paramIndex}
+      )`);
+      params.push(`%${searchQuery}%`);
+      paramIndex++;
+    }
+
+    let sql = PUBLIC_PRO_SELECT_COLUMNS;
+    if (whereClauses.length > 0) {
+      sql += ` WHERE ${whereClauses.join(' AND ')}`;
+    }
+
+    // Strict merit-only ranking: verified first, then rating, completed jobs, and tenure (zero paid placement)
+    sql += ' ORDER BY p.verified DESC, p.rating DESC, p.completed_jobs DESC, p.created_at ASC';
+
+    try {
+      const result = await query(sql, params);
+      const rows = (result && result.rows) || [];
+      return rows.map(formatPublicPro);
+    } catch (error) {
+      throw wrapDbError('Failed to list public pros', error);
+    }
+  }
+
+  // Get public pro profile by user ID (strict public allowlist; zero credentials/PII)
+  static async getPublicProById(userId) {
+    try {
+      const result = await query(
+        `${PUBLIC_PRO_SELECT_COLUMNS} WHERE p.user_id = $1`,
+        [userId]
+      );
+
+      if (!result.rows || result.rows.length === 0) {
+        return null;
+      }
+
+      return formatPublicPro(result.rows[0]);
+    } catch (error) {
+      throw wrapDbError('Failed to get public pro profile', error);
     }
   }
 

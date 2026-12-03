@@ -1,5 +1,21 @@
 const fs = require('fs');
 const Pro = require('../models/Pro');
+const { isValidUuid } = require('../utils/validation');
+
+// Defense-in-depth strict public allowlist (never leaks credentials or PII)
+function formatPublicPro(row) {
+  return {
+    user_id: row.user_id,
+    name: row.name ?? 'Unknown Pro',
+    business_name: row.business_name ?? null,
+    license_number: row.license_number ?? null,
+    verified: Boolean(row.verified),
+    rating: Number(row.rating ?? 0),
+    completed_jobs: Number(row.completed_jobs ?? 0),
+    review_count: Number(row.review_count ?? 0),
+    created_at: row.created_at ?? null
+  };
+}
 
 // Get pro profile endpoint
 const getProProfile = async (req, res) => {
@@ -242,10 +258,114 @@ const verifyProCredentials = async (req, res) => {
   }
 };
 
+// List public merit-ranked pros (GET /api/pros)
+const listPublicPros = async (req, res) => {
+  try {
+    const queryParams = (req && req.query) || {};
+    const filters = {};
+
+    if (typeof queryParams.category === 'string' && queryParams.category.trim() !== '') {
+      filters.category = queryParams.category.trim();
+    }
+
+    if (typeof queryParams.service === 'string' && queryParams.service.trim() !== '') {
+      filters.service = queryParams.service.trim();
+    }
+
+    if (typeof queryParams.q === 'string' && queryParams.q.trim() !== '') {
+      filters.q = queryParams.q.trim();
+    }
+
+    if (queryParams.verified !== undefined && queryParams.verified !== '') {
+      const normalizedVerified = String(queryParams.verified).trim().toLowerCase();
+      if (normalizedVerified === 'true') {
+        filters.verified = true;
+      } else if (normalizedVerified === 'false') {
+        filters.verified = false;
+      } else {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid filter',
+          message: 'verified query parameter must be true or false'
+        });
+      }
+    }
+
+    const rows = await Pro.listPublicPros(filters);
+    const data = (rows || []).map(formatPublicPro);
+
+    return res.status(200).json({
+      success: true,
+      count: data.length,
+      data
+    });
+  } catch (error) {
+    if (error && (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo')) {
+      return res.status(503).json({
+        success: false,
+        error: 'Service unavailable',
+        message: 'Database connection failed'
+      });
+    }
+
+    const errorMessage = error && typeof error.message === 'string' ? error.message : 'An unknown error occurred';
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to fetch pros',
+      message: errorMessage
+    });
+  }
+};
+
+// Get public pro profile by ID (GET /api/pros/:id)
+const getPublicProById = async (req, res) => {
+  try {
+    const proId = req && req.params && req.params.id;
+    if (!isValidUuid(proId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid pro ID',
+        message: 'Pro ID must be a valid UUID'
+      });
+    }
+
+    const pro = await Pro.getPublicProById(proId);
+    if (!pro) {
+      return res.status(404).json({
+        success: false,
+        error: 'Pro not found',
+        message: 'Pro profile could not be found'
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: formatPublicPro(pro)
+    });
+  } catch (error) {
+    if (error && (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo')) {
+      return res.status(503).json({
+        success: false,
+        error: 'Service unavailable',
+        message: 'Database connection failed'
+      });
+    }
+
+    const errorMessage = error && typeof error.message === 'string' ? error.message : 'An unknown error occurred';
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to retrieve pro profile',
+      message: errorMessage
+    });
+  }
+};
+
 module.exports = {
   getProProfile,
   updateProProfile,
   uploadCredentials,
   getVerificationStatus,
-  verifyProCredentials
+  verifyProCredentials,
+  listPublicPros,
+  getPublicProById
 };
