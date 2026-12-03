@@ -11,6 +11,13 @@ export interface LoginFormProps {
   onLogin?: (user: User) => void;
 }
 
+const DEV_QUICK_ACCOUNTS = [
+  { label: 'Admin', username: 'admin', password: 'admin' },
+  { label: 'Homeowner 1', username: 'homeowner1', password: 'homeowner1' },
+  { label: 'Pro 1 (Verified)', username: 'pro1', password: 'pro1' },
+  { label: 'Pro 2 (Pending)', username: 'pro2', password: 'pro2' },
+] as const;
+
 const LoginForm = ({ onLogin }: LoginFormProps = {}) => {
   const navigate = useNavigate();
   const { login } = useAuth();
@@ -38,7 +45,7 @@ const LoginForm = ({ onLogin }: LoginFormProps = {}) => {
       const response = await authService.login(formData);
       login(response.token, response.user);
       onLogin?.(response.user);
-      navigate('/dashboard');
+      navigate(response.user?.role === 'admin' ? '/admin' : '/dashboard');
     } catch (err) {
       if (axios.isAxiosError<ApiErrorResponse>(err) && err.response?.data) {
         setError(
@@ -54,6 +61,8 @@ const LoginForm = ({ onLogin }: LoginFormProps = {}) => {
     }
   };
 
+  const showDevQuickFill = import.meta.env.MODE !== 'production' || import.meta.env.VITE_SHOW_DEV_LOGIN !== 'false';
+
   return (
     <div className="fw-container flex min-h-[calc(100vh-10rem)] items-center justify-center py-12">
       <div className="w-full max-w-md">
@@ -64,7 +73,7 @@ const LoginForm = ({ onLogin }: LoginFormProps = {}) => {
             </div>
             <CardTitle className="text-2xl">Log in to FairWork</CardTitle>
             <CardDescription>
-              Access your Denton County homeowner projects or DFW Pro dashboard.
+              Access your Denton County homeowner projects, DFW Pro dashboard, or Admin console.
             </CardDescription>
           </CardHeader>
 
@@ -77,12 +86,12 @@ const LoginForm = ({ onLogin }: LoginFormProps = {}) => {
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <Input
-                label="Email"
-                type="email"
+                label="Email or Username"
+                type="text"
                 id="email"
                 name="email"
-                autoComplete="email"
-                placeholder="you@example.com"
+                autoComplete="username"
+                placeholder="you@example.com or admin / homeowner1 / pro1"
                 value={formData.email}
                 onChange={handleChange}
                 required
@@ -110,6 +119,34 @@ const LoginForm = ({ onLogin }: LoginFormProps = {}) => {
                 {loading ? 'Logging in...' : 'Log In'}
               </Button>
             </form>
+
+            {showDevQuickFill && (
+              <div
+                className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5"
+                data-testid="dev-quick-login"
+              >
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Staging Test Accounts (Quick Fill)
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {DEV_QUICK_ACCOUNTS.map((acct) => (
+                    <button
+                      key={acct.username}
+                      type="button"
+                      onClick={() =>
+                        setFormData({ email: acct.username, password: acct.password })
+                      }
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:border-brand-600 hover:bg-brand-50 hover:text-brand-900"
+                    >
+                      <span className="block font-semibold text-slate-900">{acct.label}</span>
+                      <span className="text-[11px] text-slate-500">
+                        {acct.username} / {acct.password}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <p className="mt-6 text-center text-sm text-slate-600">
               New to FairWork?{' '}

@@ -127,6 +127,36 @@ const Navigation = ({
       );
     }
 
+    if (effectiveRole === 'admin') {
+      return (
+        <>
+          <Link to="/admin" className={navLinkClass('/admin')}>
+            Admin Console
+          </Link>
+          <Link to="/jobs" className={navLinkClass('/jobs')}>
+            Jobs
+          </Link>
+          <Link to="/pros" className={navLinkClass('/pros')}>
+            Find Pros
+          </Link>
+          <Link to="/services" className={navLinkClass('/services')}>
+            Services
+          </Link>
+          <div className="ml-2 flex items-center gap-3 border-l border-slate-200 pl-4">
+            <Badge variant="verified">Admin</Badge>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>Logout</span>
+            </button>
+          </div>
+        </>
+      );
+    }
+
     if (effectiveRole === 'pro') {
       return (
         <>
@@ -232,6 +262,35 @@ const Navigation = ({
             >
               Get Started
             </Link>
+          </div>
+        </div>
+      );
+    }
+
+    if (effectiveRole === 'admin') {
+      return (
+        <div className="flex flex-col gap-1">
+          <Link to="/admin" className={navLinkClass('/admin')}>
+            Admin Console
+          </Link>
+          <Link to="/jobs" className={navLinkClass('/jobs')}>
+            Jobs
+          </Link>
+          <Link to="/pros" className={navLinkClass('/pros')}>
+            Find Pros
+          </Link>
+          <Link to="/services" className={navLinkClass('/services')}>
+            Services
+          </Link>
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>Logout</span>
+            </button>
           </div>
         </div>
       );

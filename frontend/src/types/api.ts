@@ -286,6 +286,82 @@ export interface ProsQueryParams {
   verified?: 'true' | 'false' | boolean;
 }
 
+export interface AdminMetrics {
+  total_users: number;
+  homeowners_count: number;
+  pros_count: number;
+  admins_count: number;
+  verified_pros: number;
+  pending_verification_pros: number;
+  total_jobs: number;
+  open_jobs: number;
+  in_progress_jobs: number;
+  completed_jobs: number;
+  cancelled_jobs: number;
+  total_quotes: number;
+  total_reviews: number;
+  total_services: number;
+  total_gmv_cents: number;
+  total_platform_fees_cents: number;
+  total_tips_cents: number;
+}
+
+export interface AdminActivityItem {
+  id: string;
+  type: 'job' | 'quote' | 'review' | 'user';
+  title: string;
+  subtitle: string;
+  actor_name: string;
+  status: string;
+  amount_cents: number | null;
+  created_at: string;
+  link_path: string;
+}
+
+export interface AdminOverviewResponse {
+  success: boolean;
+  metrics: AdminMetrics;
+  recent_activity: AdminActivityItem[];
+}
+
+export interface AdminProSummary {
+  user_id: string;
+  name: string;
+  email: string;
+  business_name: string | null;
+  license_number: string | null;
+  verified: boolean;
+  has_coi: boolean;
+  has_business_registration: boolean;
+  rating: number;
+  completed_jobs: number;
+  review_count: number;
+  created_at: string | null;
+}
+
+export interface AdminJobSummary {
+  id: string;
+  title: string;
+  status: JobStatus;
+  budget?: number | string | null;
+  location?: JobLocation | string | null;
+  created_at: string;
+  paid_at?: string | null;
+  agreed_amount_cents?: number | null;
+  platform_fee_cents?: number | null;
+  service_name?: string | null;
+  category?: string | null;
+  homeowner_name?: string | null;
+  quote_count?: number;
+}
+
+export interface AdminServicePayload {
+  name: string;
+  description: string;
+  category: string;
+  estimated_duration: number;
+}
+
 export interface ApiListResponse<T> {
   success: boolean;
   count: number;
