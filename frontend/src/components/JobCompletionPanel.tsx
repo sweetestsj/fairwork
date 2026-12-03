@@ -6,12 +6,13 @@ import {
   Receipt,
   ShieldCheck,
 } from 'lucide-react';
-import { jobService } from '../services/api';
+import { jobService, reviewService } from '../services/api';
 import type {
   CompleteJobResponse,
   CreateReviewResponse,
   Job,
   QuoteWithPro,
+  Review,
   SettlementBreakdown,
 } from '../types/api';
 import { extractApiError, formatDisplayDate, toFiniteNumber } from '../utils/apiError';
@@ -32,6 +33,7 @@ import {
   CardTitle,
   Input,
   Modal,
+  StarRating,
 } from './ui';
 
 export interface JobCompletionPanelProps {
@@ -85,6 +87,7 @@ const JobCompletionPanel = ({
   const [completeError, setCompleteError] = useState<string | null>(null);
   const [completedSettlement, setCompletedSettlement] = useState<SettlementBreakdown | null>(null);
   const [justCompleted, setJustCompleted] = useState<boolean>(false);
+  const [existingReview, setExistingReview] = useState<Review | null>(null);
 
   const isMountedRef = useRef(true);
   const isCompletingRef = useRef(false);
@@ -111,7 +114,35 @@ const JobCompletionPanel = ({
     setCompleteError(null);
     setCompletedSettlement(null);
     setJustCompleted(false);
+    setExistingReview(null);
   }, [job.id]);
+
+  // Hydrate existing verified review on reload for completed & paid jobs
+  useEffect(() => {
+    if (
+      job.status !== 'completed' ||
+      !job.paid_at ||
+      typeof reviewService?.getReviewByJobId !== 'function'
+    ) {
+      return;
+    }
+
+    let active = true;
+    const loadExisting = async () => {
+      try {
+        const res = await reviewService.getReviewByJobId(job.id);
+        if (active && res?.data) {
+          setExistingReview(res.data);
+        }
+      } catch {
+        // Ignore transient lookup failures; ReviewForm handles 409 gracefully on submit
+      }
+    };
+    void loadExisting();
+    return () => {
+      active = false;
+    };
+  }, [job.id, job.status, job.paid_at]);
 
   const tipResolution = useMemo(() => {
     if (tipMode === 'preset') {
@@ -547,12 +578,44 @@ const JobCompletionPanel = ({
         )}
 
         {isPaid ? (
-          <ReviewForm
-            jobId={job.id}
-            proName={proName}
-            proId={proId}
-            onReviewSubmitted={onReviewSubmitted}
-          />
+          existingReview ? (
+            <Card
+              className="border-emerald-200 bg-emerald-50/40"
+              data-testid="existing-verified-review-card"
+            >
+              <CardHeader className="border-b border-emerald-100/80 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+                    <CardTitle>Your Verified Review</CardTitle>
+                  </div>
+                  <Badge variant="verified">Verified Homeowner Review</Badge>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-2.5 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <StarRating value={toFiniteNumber(existingReview.rating, 0)} size="md" showValue />
+                  {formatDisplayDate(existingReview.created_at) && (
+                    <span className="text-xs text-slate-500">
+                      Submitted {formatDisplayDate(existingReview.created_at)}
+                    </span>
+                  )}
+                </div>
+                {existingReview.comment && (
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                    “{existingReview.comment}”
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          ) : (
+            <ReviewForm
+              jobId={job.id}
+              proName={proName}
+              proId={proId}
+              onReviewSubmitted={onReviewSubmitted}
+            />
+          )
         ) : (
           <Alert variant="info" title="Verified Review Pending Payment">
             Reviews on FairWork unlock automatically once a completed job is marked paid.

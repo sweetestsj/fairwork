@@ -39,6 +39,8 @@ export interface QuoteComparisonProps {
   loadError?: string | null;
   /** Optional callback fired after accepting a quote so parent can refresh Job & Quotes */
   onQuoteAccepted?: (result: AcceptQuoteData) => Promise<void> | void;
+  /** Optional callback fired after declining an active quote */
+  onQuoteDeclined?: (quoteId: string) => Promise<void> | void;
   /** Optional retry callback when parent owns quote loading */
   onRetry?: () => void;
 }
@@ -77,6 +79,7 @@ const QuoteComparison = ({
   isLoading: controlledLoading,
   loadError: controlledLoadError,
   onQuoteAccepted,
+  onQuoteDeclined,
   onRetry,
 }: QuoteComparisonProps) => {
   const isControlled = controlledQuotes !== undefined;
@@ -90,6 +93,7 @@ const QuoteComparison = ({
   const [sortBy, setSortBy] = useState<SortOption>('recommended');
   const [confirmQuote, setConfirmQuote] = useState<QuoteWithPro | null>(null);
   const [isAccepting, setIsAccepting] = useState(false);
+  const [decliningQuoteId, setDecliningQuoteId] = useState<string | null>(null);
   const isAcceptingRef = useRef(false);
   const isMountedRef = useRef(true);
   const activeJobIdRef = useRef(job.id);
@@ -288,6 +292,39 @@ const QuoteComparison = ({
       if (isStale()) return;
       isAcceptingRef.current = false;
       setIsAccepting(false);
+    }
+  };
+
+  const handleDeclineQuote = async (quote: QuoteWithPro) => {
+    if (decliningQuoteId || isAccepting || isAcceptingRef.current) return;
+    setDecliningQuoteId(quote.id);
+    setAcceptError(null);
+    setAcceptSuccess(null);
+    try {
+      await quoteService.declineQuote(quote.id);
+      if (!isMountedRef.current || activeJobIdRef.current !== job.id) return;
+      if (!isControlled) {
+        setLocalQuotes((prev) =>
+          prev.map((q) => (q.id === quote.id ? { ...q, status: 'declined' } : q))
+        );
+      }
+      setAcceptSuccess(`Declined quote from ${getProDisplayName(quote)}.`);
+      if (onQuoteDeclined) {
+        try {
+          await onQuoteDeclined(quote.id);
+        } catch {
+          // Decline succeeded on server
+        }
+      }
+    } catch (err) {
+      if (!isMountedRef.current || activeJobIdRef.current !== job.id) return;
+      setAcceptError(
+        extractApiError(err, 'Unable to decline this quote right now. Please try again.')
+      );
+    } finally {
+      if (isMountedRef.current) {
+        setDecliningQuoteId(null);
+      }
     }
   };
 
@@ -551,19 +588,32 @@ const QuoteComparison = ({
 
                 <CardFooter className="flex flex-col gap-2">
                   {canHire ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      fullWidth
-                      disabled={isAccepting}
-                      onClick={() => {
-                        if (isAccepting || isAcceptingRef.current) return;
-                        setAcceptError(null);
-                        setConfirmQuote(quote);
-                      }}
-                    >
-                      Accept &amp; Hire Pro
-                    </Button>
+                    <>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        fullWidth
+                        disabled={isAccepting || decliningQuoteId === quote.id}
+                        onClick={() => {
+                          if (isAccepting || isAcceptingRef.current) return;
+                          setAcceptError(null);
+                          setConfirmQuote(quote);
+                        }}
+                      >
+                        Accept &amp; Hire Pro
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        fullWidth
+                        disabled={isAccepting || decliningQuoteId !== null}
+                        isLoading={decliningQuoteId === quote.id}
+                        onClick={() => void handleDeclineQuote(quote)}
+                      >
+                        {decliningQuoteId === quote.id ? 'Declining...' : 'Decline Quote'}
+                      </Button>
+                    </>
                   ) : quote.status === 'accepted' ? (
                     <div className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />

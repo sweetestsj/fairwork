@@ -5,6 +5,8 @@ export interface User {
   name: string;
   email: string;
   role: UserRole;
+  phone?: string | null;
+  address?: JobLocation | string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -14,6 +16,9 @@ export interface ProProfile {
   user_id: string;
   business_name: string;
   license_number?: string | null;
+  service_categories?: string[];
+  bio?: string | null;
+  service_area?: string | null;
   verified: boolean;
   rating: number;
   completed_jobs: number;
@@ -29,8 +34,11 @@ export interface ProProfileResponse {
 }
 
 export interface UpdateProProfilePayload {
-  business_name: string;
+  business_name?: string;
   license_number?: string;
+  service_categories?: string[];
+  bio?: string;
+  service_area?: string;
 }
 
 export interface VerificationStatus {
@@ -67,6 +75,13 @@ export interface RegisterPayload {
 export interface UpdateProfilePayload {
   name?: string;
   email?: string;
+  phone?: string | null;
+  address?: JobLocation | string | null;
+}
+
+export interface ChangePasswordPayload {
+  current_password: string;
+  new_password: string;
 }
 
 export interface AuthResponse {
@@ -202,10 +217,19 @@ export interface ProQuoteSummary {
   description: string;
   status: QuoteStatus;
   submitted_at?: string;
+  title?: string;
   job_title?: string;
   job_status?: JobStatus;
   category?: string;
+  service_name?: string;
   location?: JobLocation | string | null;
+  budget?: number | string | null;
+  agreed_amount_cents?: number | null;
+  platform_fee_cents?: number | null;
+  tip_cents?: number | null;
+  pro_payout_cents?: number | null;
+  completed_at?: string | null;
+  paid_at?: string | null;
 }
 
 export interface SettlementBreakdown {
@@ -275,6 +299,9 @@ export interface PublicPro {
   verified: boolean;
   rating: number;
   completed_jobs: number;
+  service_categories?: string[];
+  bio?: string | null;
+  service_area?: string | null;
   review_count: number;
   created_at: string | null;
 }

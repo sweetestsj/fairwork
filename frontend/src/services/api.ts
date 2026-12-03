@@ -7,6 +7,7 @@ import type {
   ApiItemResponse,
   ApiListResponse,
   AuthResponse,
+  ChangePasswordPayload,
   LoginCredentials,
   ProfileResponse,
   RegisterPayload,
@@ -41,6 +42,16 @@ export const userService = {
 
   updateProfile: async (payload: UpdateProfilePayload): Promise<AuthResponse> => {
     const response = await api.put<AuthResponse>('/auth/profile', payload);
+    return response.data;
+  },
+
+  changePassword: async (
+    payload: ChangePasswordPayload
+  ): Promise<{ success: boolean; message: string }> => {
+    const response = await api.put<{ success: boolean; message: string }>(
+      '/auth/password',
+      payload
+    );
     return response.data;
   },
 

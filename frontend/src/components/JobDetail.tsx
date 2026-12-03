@@ -10,8 +10,10 @@ import {
   LayoutDashboard,
   MapPin,
   MessageSquare,
+  Pencil,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -32,7 +34,7 @@ import {
   getApiErrorStatus,
   toFiniteNumber,
 } from '../utils/apiError';
-import { formatBudget, formatLocation } from '../utils/formatLocation';
+import { formatBudget, formatLocation, parseLocationFields } from '../utils/formatLocation';
 import JobCompletionPanel from './JobCompletionPanel';
 import QuoteComparison from './QuoteComparison';
 import QuoteSubmitForm from './QuoteSubmitForm';
@@ -45,10 +47,13 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Input,
   JobStatusBadge,
+  Modal,
   Skeleton,
   SkeletonCard,
   StarRating,
+  Textarea,
   getJobStatusMeta,
 } from './ui';
 import type { BadgeVariant } from './ui';
@@ -534,6 +539,154 @@ const JobDetail = () => {
     [refreshJobAndQuotes]
   );
 
+  // M7.2 Pro quote edit / withdraw state
+  const [editingProQuote, setEditingProQuote] = useState(false);
+  const [editQuoteAmount, setEditQuoteAmount] = useState('');
+  const [editQuoteDescription, setEditQuoteDescription] = useState('');
+  const [proQuoteActionBusy, setProQuoteActionBusy] = useState(false);
+  const [proQuoteActionError, setProQuoteActionError] = useState<string | null>(null);
+
+  // M7.2 Homeowner edit / cancel job on /jobs/:id state
+  const [editJobOpen, setEditJobOpen] = useState(false);
+  const [editJobTitle, setEditJobTitle] = useState('');
+  const [editJobBudget, setEditJobBudget] = useState('');
+  const [editJobCity, setEditJobCity] = useState('');
+  const [editJobZip, setEditJobZip] = useState('');
+  const [editJobDesc, setEditJobDesc] = useState('');
+  const [editJobBusy, setEditJobBusy] = useState(false);
+  const [editJobError, setEditJobError] = useState<string | null>(null);
+  const [cancelJobOpen, setCancelJobOpen] = useState(false);
+  const [cancelJobBusy, setCancelJobBusy] = useState(false);
+  const [cancelJobError, setCancelJobError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditingProQuote(false);
+    setProQuoteActionError(null);
+    setEditJobOpen(false);
+    setCancelJobOpen(false);
+    setEditJobError(null);
+    setCancelJobError(null);
+  }, [id, user?.id]);
+
+  const handleQuoteDeclined = useCallback(
+    async (quoteId: string) => {
+      setOwnerQuotes((prev) =>
+        prev.map((q) => (q.id === quoteId ? { ...q, status: 'declined' } : q))
+      );
+      await refreshJobAndQuotes();
+    },
+    [refreshJobAndQuotes]
+  );
+
+  const openEditJobModal = () => {
+    if (!currentJob) return;
+    const loc = parseLocationFields(currentJob.location);
+    setEditJobTitle(currentJob.title);
+    setEditJobBudget(currentJob.budget != null ? String(currentJob.budget) : '');
+    setEditJobCity(loc.city);
+    setEditJobZip(loc.zip);
+    setEditJobDesc(currentJob.description);
+    setEditJobError(null);
+    setEditJobOpen(true);
+  };
+
+  const handleSaveJobEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!currentJob || editJobBusy) return;
+    const parsedBudget = Number(editJobBudget);
+    if (!editJobTitle.trim() || !editJobDesc.trim() || !Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+      setEditJobError('Please enter a valid title, description, and positive budget.');
+      return;
+    }
+    setEditJobBusy(true);
+    setEditJobError(null);
+    try {
+      const res = await jobService.updateJob(currentJob.id, {
+        title: editJobTitle.trim(),
+        description: editJobDesc.trim(),
+        budget: parsedBudget,
+        location: {
+          city: editJobCity.trim() || 'Denton',
+          zip: editJobZip.trim() || undefined,
+        },
+      });
+      if (res?.data) {
+        setJob(res.data);
+      }
+      setEditJobOpen(false);
+      await refreshJobAndQuotes();
+    } catch (err) {
+      setEditJobError(extractApiError(err, 'Unable to save job changes.'));
+    } finally {
+      setEditJobBusy(false);
+    }
+  };
+
+  const handleConfirmCancelJob = async () => {
+    if (!currentJob || cancelJobBusy) return;
+    setCancelJobBusy(true);
+    setCancelJobError(null);
+    try {
+      const res = await jobService.cancelJob(currentJob.id);
+      setJob((prev) => (prev ? { ...prev, ...(res?.data || {}), status: 'cancelled' } : prev));
+      setCancelJobOpen(false);
+      await refreshJobAndQuotes();
+    } catch (err) {
+      setCancelJobError(extractApiError(err, 'Unable to cancel this job.'));
+    } finally {
+      setCancelJobBusy(false);
+    }
+  };
+
+  const handleSaveProQuoteEdit = async (quoteId: string, event: React.FormEvent) => {
+    event.preventDefault();
+    if (proQuoteActionBusy) return;
+    const parsedAmount = Number(editQuoteAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !editQuoteDescription.trim()) {
+      setProQuoteActionError('Enter a valid positive quote amount and scope description.');
+      return;
+    }
+    setProQuoteActionBusy(true);
+    setProQuoteActionError(null);
+    try {
+      const res = await quoteService.updateQuote(quoteId, {
+        amount: parsedAmount,
+        description: editQuoteDescription.trim(),
+      });
+      if (res?.data) {
+        setProQuotes((prev) =>
+          prev.map((q) => (q.id === quoteId ? { ...q, ...res.data } : q))
+        );
+      }
+      setEditingProQuote(false);
+    } catch (err) {
+      setProQuoteActionError(extractApiError(err, 'Unable to update your quote.'));
+    } finally {
+      setProQuoteActionBusy(false);
+    }
+  };
+
+  const handleWithdrawProQuote = async (quoteId: string) => {
+    if (proQuoteActionBusy) return;
+    setProQuoteActionBusy(true);
+    setProQuoteActionError(null);
+    try {
+      await quoteService.withdrawQuote(quoteId);
+      setProQuotes((prev) => prev.filter((q) => q.id !== quoteId));
+      setProJustSubmittedKey(null);
+      setEditingProQuote(false);
+      setJob((prev) =>
+        prev
+          ? { ...prev, quote_count: Math.max(0, toFiniteNumber(prev.quote_count, 1) - 1) }
+          : prev
+      );
+    } catch (err) {
+      setProQuoteActionError(extractApiError(err, 'Unable to withdraw your quote.'));
+    } finally {
+      setProQuoteActionBusy(false);
+    }
+  };
+
   const myProQuote = useMemo(() => {
     if (!user || !currentJob) return null;
     return selectPrimaryProQuote(proQuotes, user.id, currentJob.id);
@@ -725,13 +878,44 @@ const JobDetail = () => {
           </div>
         </CardHeader>
 
-        <CardContent className="space-y-3 pt-6">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Job Scope &amp; Details
-          </h2>
-          <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700 sm:text-base">
-            {currentJob.description}
-          </p>
+        <CardContent className="space-y-4 pt-6">
+          <div className="space-y-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Job Scope &amp; Details
+            </h2>
+            <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700 sm:text-base">
+              {currentJob.description}
+            </p>
+          </div>
+
+          {isOwningHomeowner && currentJob.status === 'open' && (
+            <div
+              className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4"
+              data-testid="job-detail-owner-actions"
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={openEditJobModal}
+                leftIcon={<Pencil className="h-3.5 w-3.5" />}
+              >
+                Edit Job
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setCancelJobError(null);
+                  setCancelJobOpen(true);
+                }}
+                leftIcon={<Trash2 className="h-3.5 w-3.5 text-red-600" />}
+              >
+                Cancel Job
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -832,31 +1016,122 @@ const JobDetail = () => {
               </CardHeader>
 
               <CardContent className="space-y-4 pt-5">
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                      Your Quoted Price
-                    </p>
-                    <p className="mt-0.5 font-display text-2xl font-bold text-brand-900">
-                      {formatBudget(myProQuote.amount)}
-                    </p>
-                  </div>
-                  {formatDisplayDate(myProQuote.submitted_at) && (
-                    <div className="text-right text-xs text-slate-500">
-                      <p className="font-medium text-slate-700">Submitted</p>
-                      <p>{formatDisplayDate(myProQuote.submitted_at)}</p>
-                    </div>
-                  )}
-                </div>
+                {proQuoteActionError && (
+                  <Alert
+                    variant="error"
+                    onDismiss={() => setProQuoteActionError(null)}
+                  >
+                    {proQuoteActionError}
+                  </Alert>
+                )}
 
-                <div className="space-y-1.5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Your Scope &amp; Timeline
-                  </p>
-                  <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
-                    {myProQuote.description}
-                  </p>
-                </div>
+                {editingProQuote ? (
+                  <form
+                    onSubmit={(e) => void handleSaveProQuoteEdit(myProQuote.id, e)}
+                    className="space-y-4"
+                    data-testid="edit-pro-quote-form"
+                  >
+                    <Input
+                      id="edit-quote-amount"
+                      label="Updated Quoted Price (USD)"
+                      type="number"
+                      step="0.01"
+                      min="1"
+                      value={editQuoteAmount}
+                      onChange={(e) => setEditQuoteAmount(e.target.value)}
+                      required
+                    />
+                    <Textarea
+                      id="edit-quote-description"
+                      label="Updated Scope & Timeline"
+                      rows={3}
+                      value={editQuoteDescription}
+                      onChange={(e) => setEditQuoteDescription(e.target.value)}
+                      required
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={proQuoteActionBusy}
+                        onClick={() => {
+                          setEditingProQuote(false);
+                          setProQuoteActionError(null);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="submit"
+                        variant="secondary"
+                        size="sm"
+                        isLoading={proQuoteActionBusy}
+                      >
+                        Save Quote Changes
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          Your Quoted Price
+                        </p>
+                        <p className="mt-0.5 font-display text-2xl font-bold text-brand-900">
+                          {formatBudget(myProQuote.amount)}
+                        </p>
+                      </div>
+                      {formatDisplayDate(myProQuote.submitted_at) && (
+                        <div className="text-right text-xs text-slate-500">
+                          <p className="font-medium text-slate-700">Submitted</p>
+                          <p>{formatDisplayDate(myProQuote.submitted_at)}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Your Scope &amp; Timeline
+                      </p>
+                      <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                        {myProQuote.description}
+                      </p>
+                    </div>
+
+                    {myProQuote.status === 'active' && currentJob.status === 'open' && (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={proQuoteActionBusy}
+                          onClick={() => {
+                            setEditQuoteAmount(String(myProQuote.amount));
+                            setEditQuoteDescription(myProQuote.description);
+                            setProQuoteActionError(null);
+                            setEditingProQuote(true);
+                          }}
+                          leftIcon={<Pencil className="h-3.5 w-3.5" />}
+                        >
+                          Edit Quote
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={proQuoteActionBusy}
+                          isLoading={proQuoteActionBusy}
+                          onClick={() => void handleWithdrawProQuote(myProQuote.id)}
+                          leftIcon={<Trash2 className="h-3.5 w-3.5 text-red-600" />}
+                        >
+                          Withdraw Quote
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -1045,6 +1320,7 @@ const JobDetail = () => {
             isLoading={isOwnerQuotesPending}
             loadError={ownerQuotesError}
             onQuoteAccepted={handleQuoteAccepted}
+            onQuoteDeclined={handleQuoteDeclined}
             onRetry={() => {
               void handleRetryOwnerQuotes();
             }}
@@ -1059,6 +1335,108 @@ const JobDetail = () => {
           </CardContent>
         </Card>
       ) : null}
+
+      {/* Homeowner Edit Open Job Modal */}
+      <Modal
+        isOpen={editJobOpen}
+        onClose={() => {
+          if (!editJobBusy) setEditJobOpen(false);
+        }}
+        title="Edit Job Posting"
+        description="Update your job scope, budget, or Denton County location while bidding is open."
+      >
+        <form onSubmit={(e) => void handleSaveJobEdit(e)} className="space-y-4">
+          {editJobError && <Alert variant="error">{editJobError}</Alert>}
+          <Input
+            id="detail-edit-job-title"
+            label="Job Title"
+            value={editJobTitle}
+            onChange={(e) => setEditJobTitle(e.target.value)}
+            required
+          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Input
+              id="detail-edit-job-budget"
+              label="Budget (USD)"
+              type="number"
+              min="1"
+              value={editJobBudget}
+              onChange={(e) => setEditJobBudget(e.target.value)}
+              required
+            />
+            <Input
+              id="detail-edit-job-city"
+              label="City"
+              value={editJobCity}
+              onChange={(e) => setEditJobCity(e.target.value)}
+            />
+            <Input
+              id="detail-edit-job-zip"
+              label="ZIP Code"
+              value={editJobZip}
+              onChange={(e) => setEditJobZip(e.target.value)}
+            />
+          </div>
+          <Textarea
+            id="detail-edit-job-desc"
+            label="Job Description"
+            rows={4}
+            value={editJobDesc}
+            onChange={(e) => setEditJobDesc(e.target.value)}
+            required
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={editJobBusy}
+              onClick={() => setEditJobOpen(false)}
+            >
+              Close
+            </Button>
+            <Button type="submit" variant="primary" isLoading={editJobBusy}>
+              Save Job Changes
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Homeowner Cancel Open Job Modal */}
+      <Modal
+        isOpen={cancelJobOpen}
+        onClose={() => {
+          if (!cancelJobBusy) setCancelJobOpen(false);
+        }}
+        title="Cancel Job Posting"
+        description="Cancelling closes this job to new quotes. You can always post a new job later."
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={cancelJobBusy}
+              onClick={() => setCancelJobOpen(false)}
+            >
+              Keep Job Open
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              isLoading={cancelJobBusy}
+              onClick={() => void handleConfirmCancelJob()}
+            >
+              Confirm Cancel Job
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {cancelJobError && <Alert variant="error">{cancelJobError}</Alert>}
+          <p className="text-sm text-slate-600">
+            Are you sure you want to cancel <strong>{currentJob.title}</strong>?
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 };
