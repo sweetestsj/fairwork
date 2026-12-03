@@ -103,6 +103,9 @@ const Navigation = ({
           <Link to="/services" className={navLinkClass('/services')}>
             Services
           </Link>
+          <Link to="/pros" className={navLinkClass('/pros')}>
+            Find Pros
+          </Link>
           <Link to="/jobs" className={navLinkClass('/jobs')}>
             Open Jobs
           </Link>
@@ -132,6 +135,9 @@ const Navigation = ({
           </Link>
           <Link to="/jobs" className={navLinkClass('/jobs')}>
             Find Jobs
+          </Link>
+          <Link to="/pros" className={navLinkClass('/pros')}>
+            Find Pros
           </Link>
           <Link to="/profile" className={navLinkClass('/profile')}>
             <span>Profile &amp; Verification</span>
@@ -164,6 +170,9 @@ const Navigation = ({
         </Link>
         <Link to="/jobs" className={navLinkClass('/jobs')}>
           Jobs
+        </Link>
+        <Link to="/pros" className={navLinkClass('/pros')}>
+          Find Pros
         </Link>
         <Link to="/services" className={navLinkClass('/services')}>
           Services
@@ -204,6 +213,9 @@ const Navigation = ({
           <Link to="/services" className={navLinkClass('/services')}>
             Services
           </Link>
+          <Link to="/pros" className={navLinkClass('/pros')}>
+            Find Pros
+          </Link>
           <Link to="/jobs" className={navLinkClass('/jobs')}>
             Open Jobs
           </Link>
@@ -234,6 +246,9 @@ const Navigation = ({
           <Link to="/jobs" className={navLinkClass('/jobs')}>
             Find Jobs
           </Link>
+          <Link to="/pros" className={navLinkClass('/pros')}>
+            Find Pros
+          </Link>
           <Link to="/profile" className={navLinkClass('/profile')}>
             <span>Profile &amp; Verification</span>
             {renderVerificationBadge()}
@@ -262,6 +277,9 @@ const Navigation = ({
         </Link>
         <Link to="/jobs" className={navLinkClass('/jobs')}>
           Jobs
+        </Link>
+        <Link to="/pros" className={navLinkClass('/pros')}>
+          Find Pros
         </Link>
         <Link to="/services" className={navLinkClass('/services')}>
           Services

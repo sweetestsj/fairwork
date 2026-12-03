@@ -12,6 +12,7 @@ import {
   authService,
   jobService,
   proService,
+  reviewService,
   serviceService,
   userService,
 } from '../services/api';
@@ -42,6 +43,7 @@ vi.mock('../services/api', () => ({
     createJob: vi.fn(),
     updateJob: vi.fn(),
     cancelJob: vi.fn(),
+    completeJob: vi.fn(),
   },
   proService: {
     getMyProfile: vi.fn(),
@@ -49,12 +51,18 @@ vi.mock('../services/api', () => ({
     getVerificationStatus: vi.fn(),
     uploadCredentials: vi.fn(),
     getMyQuotes: vi.fn(),
+    listPublicPros: vi.fn(),
+    getPublicProById: vi.fn(),
   },
   quoteService: {
     getQuotesByJob: vi.fn(),
     submitQuote: vi.fn(),
     acceptQuote: vi.fn(),
     getMyQuotes: vi.fn(),
+  },
+  reviewService: {
+    createReview: vi.fn(),
+    getProReviews: vi.fn(),
   },
 }));
 
@@ -440,5 +448,83 @@ describe('FairWork Frontend (Bidro UI + Denton County Marketplace)', () => {
     expect(screen.getByText('$210')).toBeInTheDocument();
     expect(screen.getByText(/\$0 Lead Fees for Verified DFW Pros/i)).toBeInTheDocument();
     expect(jobService.getJobById).toHaveBeenCalledWith('job-99');
+  });
+
+  it('routes /pros and /pros/:id publicly and exposes Find Pros in Navigation', async () => {
+    window.history.pushState({}, '', '/pros');
+    vi.mocked(serviceService.getServices).mockResolvedValueOnce({
+      success: true,
+      count: LAUNCH_SERVICES.length,
+      data: LAUNCH_SERVICES,
+    });
+    vi.mocked(proService.listPublicPros).mockResolvedValueOnce({
+      success: true,
+      count: 1,
+      data: [
+        {
+          user_id: 'pro-77',
+          name: 'Alex Rivera',
+          business_name: 'Denton Shine Exterior Co.',
+          license_number: 'TX-1234',
+          verified: true,
+          rating: 4.9,
+          completed_jobs: 14,
+          review_count: 8,
+          created_at: '2026-08-01T12:00:00.000Z',
+        },
+      ],
+    });
+
+    const { unmount } = render(<App />);
+
+    expect(
+      await screen.findByRole('heading', { name: /merit-ranked local pros/i })
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Find Pros' })[0]).toHaveAttribute('href', '/pros');
+    expect(screen.getByRole('link', { name: 'Denton Shine Exterior Co.' })).toHaveAttribute(
+      'href',
+      '/pros/pro-77'
+    );
+    unmount();
+
+    window.history.pushState({}, '', '/pros/pro-77');
+    vi.mocked(proService.getPublicProById).mockResolvedValueOnce({
+      success: true,
+      data: {
+        user_id: 'pro-77',
+        name: 'Alex Rivera',
+        business_name: 'Denton Shine Exterior Co.',
+        license_number: 'TX-1234',
+        verified: true,
+        rating: 4.9,
+        completed_jobs: 14,
+        review_count: 1,
+        created_at: '2026-08-01T12:00:00.000Z',
+      },
+    });
+    vi.mocked(reviewService.getProReviews).mockResolvedValueOnce({
+      success: true,
+      count: 1,
+      average_rating: 5,
+      data: [
+        {
+          id: 'rev-77',
+          job_id: 'job-77',
+          job_title: 'Pressure wash patio',
+          service_name: 'Pressure Washing',
+          reviewer_name: 'Jordan H.',
+          rating: 5,
+          comment: 'Spotless work!',
+          created_at: '2026-11-24T12:00:00.000Z',
+        },
+      ],
+    });
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Denton Shine Exterior Co.' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('Spotless work!')).toBeInTheDocument();
   });
 });

@@ -4,7 +4,10 @@ import type {
   ApiItemResponse,
   ApiListResponse,
   CreateQuotePayload,
+  CreateReviewPayload,
+  CreateReviewResponse,
   ProQuoteSummary,
+  ProReviewsResponse,
   Quote,
   QuoteWithPro,
 } from '../types/api';
@@ -37,6 +40,26 @@ export const quoteService = {
 
   getMyQuotes: async (): Promise<ApiListResponse<ProQuoteSummary>> => {
     const response = await api.get<ApiListResponse<ProQuoteSummary>>('/quotes/mine');
+    return response.data;
+  },
+};
+
+export const reviewService = {
+  createReview: async (
+    jobId: string,
+    payload: CreateReviewPayload
+  ): Promise<CreateReviewResponse> => {
+    const response = await api.post<CreateReviewResponse>(
+      `/jobs/${encodeURIComponent(jobId)}/reviews`,
+      payload
+    );
+    return response.data;
+  },
+
+  getProReviews: async (proId: string): Promise<ProReviewsResponse> => {
+    const response = await api.get<ProReviewsResponse>(
+      `/pros/${encodeURIComponent(proId)}/reviews`
+    );
     return response.data;
   },
 };
