@@ -899,6 +899,10 @@ const Dashboard = () => {
     return <Navigate to="/login" replace />;
   }
 
+  if (user.role === 'admin') {
+    return <Navigate to="/admin" replace />;
+  }
+
   if (user.role === 'pro') {
     return <ProDashboard user={user} />;
   }

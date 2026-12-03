@@ -1,4 +1,5 @@
 import { api } from './httpClient';
+import { adminService } from './adminApi';
 import { jobService } from './jobsApi';
 import { proService } from './prosApi';
 import { quoteService, reviewService } from './quotesReviewsApi';
@@ -64,4 +65,4 @@ export const serviceService = {
   },
 };
 
-export { api, jobService, proService, quoteService, reviewService };
+export { adminService, api, jobService, proService, quoteService, reviewService };

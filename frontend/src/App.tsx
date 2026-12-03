@@ -14,6 +14,7 @@ import Profile from './components/Profile';
 import PostJobForm from './components/PostJobForm';
 import ProsDirectory from './components/ProsDirectory';
 import ProProfile from './components/ProProfile';
+import AdminDashboard from './components/AdminDashboard';
 import { SkeletonCard } from './components/ui';
 import './App.css';
 
@@ -44,6 +45,7 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/admin" element={<AdminDashboard />} />
           <Route path="/services" element={<ServicesList />} />
           <Route path="/pros" element={<ProsDirectory />} />
           <Route path="/pros/:id" element={<ProProfile />} />
