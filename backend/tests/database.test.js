@@ -1,18 +1,18 @@
 // Mock the database connection for testing purposes
 jest.mock('../config/database', () => ({
-  query: jest.fn()
+  query: jest.fn(),
+  connect: jest.fn()
 }));
 
 const { query } = require('../config/database');
 const { initializeDatabase, LAUNCH_SERVICES } = require('../db/init');
 
-describe('Database Connection', () => {
+describe('Database Connection & Schema Init', () => {
   beforeEach(() => {
     query.mockReset();
   });
 
-  it('should be able to connect to the database', async () => {
-    // Mock successful database response
+  it('should be able to query the database', async () => {
     query.mockResolvedValueOnce({
       rows: [{ test: 1 }]
     });
@@ -22,7 +22,32 @@ describe('Database Connection', () => {
     expect(query).toHaveBeenCalledWith('SELECT 1 as test');
   });
 
-  it('should initialize schema idempotently without DROP TABLE and seed 7 launch services', async () => {
+  it('should export connect() delegating to pool.connect() from config/database.js', async () => {
+    const fakeClient = { query: jest.fn(), release: jest.fn() };
+    const mockPoolConnect = jest.fn().mockResolvedValue(fakeClient);
+    const mockPoolQuery = jest.fn().mockResolvedValue({ rows: [] });
+
+    jest.isolateModules(() => {
+      jest.doMock('pg', () => ({
+        Pool: jest.fn(() => ({
+          query: mockPoolQuery,
+          connect: mockPoolConnect
+        }))
+      }));
+
+      const actualDb = jest.requireActual('../config/database');
+      expect(typeof actualDb.query).toBe('function');
+      expect(typeof actualDb.connect).toBe('function');
+      expect(actualDb.pool).toBeDefined();
+
+      return actualDb.connect().then((client) => {
+        expect(mockPoolConnect).toHaveBeenCalledTimes(1);
+        expect(client).toBe(fakeClient);
+      });
+    });
+  });
+
+  it('should initialize schema idempotently without DROP TABLE, ensure quotes.status exists, and seed 7 launch services', async () => {
     query.mockResolvedValue({ rows: [] });
 
     await initializeDatabase();
@@ -44,6 +69,13 @@ describe('Database Connection', () => {
       )
     ).toBe(true);
     expect(executedSql.some((sql) => /ALTER TABLE jobs ADD COLUMN IF NOT EXISTS budget/i.test(sql))).toBe(true);
+
+    // Must ensure quotes.status column exists idempotently
+    expect(
+      executedSql.some((sql) =>
+        /ALTER TABLE quotes ADD COLUMN IF NOT EXISTS status VARCHAR\(20\) DEFAULT 'active'/i.test(sql)
+      )
+    ).toBe(true);
 
     // Must idempotently seed all 7 launch services
     const seedCalls = query.mock.calls.filter(([sql]) =>

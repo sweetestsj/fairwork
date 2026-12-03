@@ -3,7 +3,8 @@
 const Job = require('../models/job');
 const Quote = require('../models/Quote');
 const Pro = require('../models/Pro');
-const { authenticateToken } = require('../middleware/auth');
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class QuoteController {
   constructor(db) {
@@ -12,29 +13,28 @@ class QuoteController {
     this.quoteModel = new Quote(db);
   }
 
-  // Submit a quote for a job
+  // Submit a quote for a job (POST /api/jobs/:jobId/quotes)
   async submitQuote(req, res) {
     try {
-      // Get the job ID from URL parameter
       const jobId = req.params.jobId;
 
       // Validate that the user is authenticated as a pro
       if (!req.user || req.user.role !== 'pro') {
         return res.status(403).json({
+          success: false,
           error: 'Pro access required',
           message: 'Only verified pros can submit quotes'
         });
       }
 
-      // Get pro ID from authenticated user
       const proId = req.user.id;
-
-      // Extract quote data from request body
-      const { amount, description } = req.body;
+      const { amount, description } = req.body || {};
 
       // Validate required fields
-      if (!amount || isNaN(amount) || amount <= 0) {
+      const numericAmount = Number(amount);
+      if (amount === undefined || amount === null || amount === '' || !Number.isFinite(numericAmount) || numericAmount <= 0) {
         return res.status(400).json({
+          success: false,
           error: 'Invalid amount',
           message: 'Amount is required and must be a positive number'
         });
@@ -42,6 +42,7 @@ class QuoteController {
 
       if (!description || typeof description !== 'string' || description.trim() === '') {
         return res.status(400).json({
+          success: false,
           error: 'Invalid description',
           message: 'Description is required and must be a non-empty string'
         });
@@ -52,6 +53,7 @@ class QuoteController {
 
       if (!job) {
         return res.status(404).json({
+          success: false,
           error: 'Job not found',
           message: 'The specified job does not exist'
         });
@@ -59,6 +61,7 @@ class QuoteController {
 
       if (job.status !== 'open') {
         return res.status(400).json({
+          success: false,
           error: 'Invalid job status',
           message: 'Quotes can only be submitted for open jobs'
         });
@@ -69,6 +72,7 @@ class QuoteController {
 
       if (!proProfile || !proProfile.verified) {
         return res.status(403).json({
+          success: false,
           error: 'Unverified pro',
           message: 'Only verified pros can submit quotes'
         });
@@ -79,155 +83,358 @@ class QuoteController {
 
       if (hasActiveQuote) {
         return res.status(409).json({
+          success: false,
           error: 'Duplicate quote',
           message: 'You have already submitted an active quote for this job'
         });
       }
 
       // Create the new quote
-      const quote = await this.quoteModel.createQuote(jobId, proId, amount, description);
+      const quote = await this.quoteModel.createQuote(jobId, proId, numericAmount, description.trim());
 
-      res.status(201).json({
+      return res.status(201).json({
         success: true,
         message: 'Quote submitted successfully',
         data: quote
       });
     } catch (error) {
-      console.error('Quote submission error:', error);
+      if (error.code === '23505') {
+        return res.status(409).json({
+          success: false,
+          error: 'Duplicate quote',
+          message: 'You have already submitted an active quote for this job'
+        });
+      }
 
-      // Handle database connection errors
       if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {
         return res.status(503).json({
+          success: false,
           error: 'Service unavailable',
           message: 'Database connection failed'
         });
       }
 
-      // Default to 500 for server errors
-      res.status(500).json({
+      return res.status(500).json({
+        success: false,
         error: 'Failed to submit quote',
         message: error.message
       });
     }
   }
 
-  // Get all quotes for a specific job with pro details (rating, completed_jobs)
-  async getQuotesByJobId(jobId) {
-    const query = `
-      SELECT
-        q.id,
-        q.job_id,
-        q.pro_id,
-        q.amount,
-        q.description,
-        q.status,
-        q.submitted_at,
-        p.business_name,
-        p.rating,
-        p.completed_jobs
-      FROM quotes q
-      JOIN pros p ON q.pro_id = p.user_id
-      WHERE q.job_id = $1 AND q.status = 'active'
-      ORDER BY q.submitted_at DESC
-    `;
-
+  // Get quotes for a specific job (GET /api/jobs/:jobId/quotes)
+  // - Owning homeowner sees all quotes for the job (all statuses)
+  // - Requesting pro sees only their own quote(s) on that job (all statuses)
+  // - Unauthorized users receive 403 Forbidden
+  async getQuotesByJobId(req, res) {
     try {
-      const result = await this.db.query(query, [jobId]);
-      return result.rows;
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: 'Access token required',
+          message: 'Authentication required'
+        });
+      }
+
+      const jobId = req.params.jobId;
+      const job = await this.jobModel.getJobById(jobId);
+
+      if (!job) {
+        return res.status(404).json({
+          success: false,
+          error: 'Job not found',
+          message: 'The specified job does not exist'
+        });
+      }
+
+      const isHomeownerOwner = job.homeowner_id === req.user.id;
+      const isPro = req.user.role === 'pro';
+
+      if (!isHomeownerOwner && !isPro) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden',
+          message: 'You are not authorized to view quotes for this job'
+        });
+      }
+
+      const params = [jobId];
+      let whereClause = 'WHERE q.job_id = $1';
+
+      if (!isHomeownerOwner && isPro) {
+        whereClause += ' AND q.pro_id = $2';
+        params.push(req.user.id);
+      }
+
+      const query = `
+        SELECT
+          q.id,
+          q.job_id,
+          q.pro_id,
+          q.amount,
+          q.description,
+          q.status,
+          q.submitted_at,
+          p.business_name,
+          p.verified,
+          p.rating,
+          p.completed_jobs,
+          COALESCE(
+            NULLIF(TRIM(u.name), ''),
+            NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''),
+            'Unknown Pro'
+          ) AS pro_name
+        FROM quotes q
+        JOIN pros p ON q.pro_id = p.user_id
+        JOIN users u ON q.pro_id = u.id
+        ${whereClause}
+        ORDER BY q.submitted_at DESC
+      `;
+
+      const result = await this.db.query(query, params);
+      const rows = result.rows || [];
+
+      return res.status(200).json({
+        success: true,
+        count: rows.length,
+        data: rows
+      });
     } catch (error) {
-      throw new Error(`Error fetching quotes: ${error.message}`);
+      if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {
+        return res.status(503).json({
+          success: false,
+          error: 'Service unavailable',
+          message: 'Database connection failed'
+        });
+      }
+
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to fetch quotes',
+        message: error.message
+      });
     }
   }
 
-  // Accept a quote and transition job status from open -> in_progress
-  async acceptQuote(quoteId) {
-    const client = await this.db.connect();
-
+  // Get the logged-in pro's submitted quotes joined with job summary (GET /api/quotes/mine)
+  async getMyQuotes(req, res) {
     try {
-      await client.query('BEGIN');
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: 'Access token required',
+          message: 'Authentication required'
+        });
+      }
 
-      // Get quote details
-      const quoteQuery = `
-        SELECT q.job_id, q.pro_id, q.status
+      if (req.user.role !== 'pro') {
+        return res.status(403).json({
+          success: false,
+          error: 'Pro access required',
+          message: 'Only pros can view their submitted quotes'
+        });
+      }
+
+      const query = `
+        SELECT
+          q.id,
+          q.job_id,
+          q.pro_id,
+          q.amount,
+          q.description,
+          q.status,
+          q.submitted_at,
+          j.title,
+          j.status AS job_status,
+          s.category,
+          s.name AS service_name,
+          j.location,
+          j.budget
         FROM quotes q
-        WHERE q.id = $1
+        JOIN jobs j ON q.job_id = j.id
+        JOIN services s ON j.service_id = s.id
+        WHERE q.pro_id = $1
+        ORDER BY q.submitted_at DESC
       `;
 
-      const quoteResult = await client.query(quoteQuery, [quoteId]);
+      const result = await this.db.query(query, [req.user.id]);
+      const rows = result.rows || [];
 
-      if (quoteResult.rows.length === 0) {
-        throw new Error('Quote not found');
+      return res.status(200).json({
+        success: true,
+        count: rows.length,
+        data: rows
+      });
+    } catch (error) {
+      if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {
+        return res.status(503).json({
+          success: false,
+          error: 'Service unavailable',
+          message: 'Database connection failed'
+        });
+      }
+
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to fetch pro quotes',
+        message: error.message
+      });
+    }
+  }
+
+  // Accept a quote atomically and transition job status from open -> in_progress (POST /api/quotes/:quoteId/accept)
+  async acceptQuote(req, res) {
+    if (!req.user) {
+      return res.status(401).json({
+        success: false,
+        error: 'Access token required',
+        message: 'Authentication required'
+      });
+    }
+
+    const quoteId = req.params.quoteId;
+
+    if (!quoteId || !UUID_REGEX.test(quoteId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid quote ID',
+        message: 'Quote ID must be a valid UUID'
+      });
+    }
+
+    let client;
+    try {
+      client = await this.db.connect();
+      await client.query('BEGIN');
+
+      // Look up quote
+      const quoteResult = await client.query(
+        `SELECT q.id, q.job_id, q.pro_id, q.status
+         FROM quotes q
+         WHERE q.id = $1`,
+        [quoteId]
+      );
+
+      if (!quoteResult.rows || quoteResult.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({
+          success: false,
+          error: 'Quote not found',
+          message: 'The specified quote does not exist'
+        });
       }
 
       const quote = quoteResult.rows[0];
 
-      // Verify quote is active
-      if (quote.status !== 'active') {
-        throw new Error('Cannot accept inactive quote');
-      }
+      // Look up parent job
+      const jobResult = await client.query(
+        `SELECT id, homeowner_id, status
+         FROM jobs
+         WHERE id = $1`,
+        [quote.job_id]
+      );
 
-      // Get job details to verify it's open
-      const jobQuery = `
-        SELECT id, status
-        FROM jobs
-        WHERE id = $1
-      `;
-
-      const jobResult = await client.query(jobQuery, [quote.job_id]);
-
-      if (jobResult.rows.length === 0) {
-        throw new Error('Job not found');
+      if (!jobResult.rows || jobResult.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({
+          success: false,
+          error: 'Job not found',
+          message: 'The associated job does not exist'
+        });
       }
 
       const job = jobResult.rows[0];
 
-      // Verify job is open
-      if (job.status !== 'open') {
-        throw new Error('Cannot accept quote for non-open job');
+      // Verify owning homeowner
+      if (job.homeowner_id !== req.user.id) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden',
+          message: 'Only the job owner can accept a quote'
+        });
       }
 
-      // Update job status to in_progress
-      const updateJobQuery = `
-        UPDATE jobs
-        SET status = 'in_progress'
-        WHERE id = $1
-      `;
+      // Verify job is open
+      if (job.status !== 'open') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid job status',
+          message: 'Cannot accept quote for a non-open job'
+        });
+      }
 
-      await client.query(updateJobQuery, [quote.job_id]);
+      // Verify quote is active
+      if (quote.status !== 'active') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid quote status',
+          message: 'Cannot accept an inactive quote'
+        });
+      }
 
-      // Decline all other quotes for this job
-      const declineQuotesQuery = `
-        UPDATE quotes
-        SET status = 'declined'
-        WHERE job_id = $1 AND id != $2
-      `;
+      // Atomically accept selected quote, decline sibling quotes, and move job to in_progress
+      await client.query(
+        `UPDATE quotes
+         SET status = 'accepted'
+         WHERE id = $1`,
+        [quoteId]
+      );
 
-      await client.query(declineQuotesQuery, [quote.job_id, quoteId]);
+      await client.query(
+        `UPDATE quotes
+         SET status = 'declined'
+         WHERE job_id = $1 AND id <> $2`,
+        [quote.job_id, quoteId]
+      );
 
-      // Accept the selected quote (update its status to accepted)
-      const acceptQuoteQuery = `
-        UPDATE quotes
-        SET status = 'accepted'
-        WHERE id = $1
-      `;
-
-      await client.query(acceptQuoteQuery, [quoteId]);
+      await client.query(
+        `UPDATE jobs
+         SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [quote.job_id]
+      );
 
       await client.query('COMMIT');
 
-      return {
+      return res.status(200).json({
+        success: true,
         message: 'Quote accepted successfully',
         data: {
           job_id: quote.job_id,
+          quote_id: quoteId,
           pro_id: quote.pro_id,
-          quote_id: quoteId
+          status: 'in_progress'
         }
-      };
+      });
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      if (client) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (_rollbackError) {
+          // Ignore rollback error while propagating original failure
+        }
+      }
+
+      if (error.code === 'ENOTFOUND' || error.syscall === 'getaddrinfo') {
+        return res.status(503).json({
+          success: false,
+          error: 'Service unavailable',
+          message: 'Database connection failed'
+        });
+      }
+
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to accept quote',
+        message: error.message
+      });
     } finally {
-      client.release();
+      if (client) {
+        client.release();
+      }
     }
   }
 }

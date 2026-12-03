@@ -1,80 +1,117 @@
 // Job model for FairWork marketplace
 
+const JOB_SELECT_COLUMNS = `
+  SELECT j.id,
+         j.homeowner_id,
+         j.service_id,
+         s.name AS service_name,
+         s.category,
+         j.title,
+         j.description,
+         j.budget,
+         j.location,
+         j.status,
+         j.created_at,
+         j.updated_at,
+         COALESCE(
+           NULLIF(TRIM(u.name), ''),
+           NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''),
+           'Unknown User'
+         ) AS homeowner_name,
+         COALESCE(
+           NULLIF(TRIM(u.name), ''),
+           NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''),
+           'Unknown User'
+         ) AS provider_name,
+         COALESCE((SELECT COUNT(*)::int FROM quotes q WHERE q.job_id = j.id), 0) AS quote_count
+  FROM jobs j
+  JOIN users u ON j.homeowner_id = u.id
+  JOIN services s ON j.service_id = s.id
+`;
+
 class Job {
   constructor(db) {
     this.db = db;
   }
 
+  // Normalize location to a plain object (or null/undefined) for JSONB persistence
+  static normalizeLocation(location) {
+    if (location === undefined) {
+      return undefined;
+    }
+    if (location === null) {
+      return null;
+    }
+    if (typeof location === 'string') {
+      const trimmed = location.trim();
+      if (!trimmed) {
+        return null;
+      }
+      return { address: trimmed };
+    }
+    if (typeof location === 'object' && !Array.isArray(location)) {
+      return location;
+    }
+    throw new Error('Location must be an object or string');
+  }
+
+  // Serialize normalized location cleanly for pg JSONB parameters without double-encoding
+  static serializeLocation(location) {
+    const normalized = Job.normalizeLocation(location);
+    if (normalized === undefined) {
+      return undefined;
+    }
+    if (normalized === null) {
+      return null;
+    }
+    return JSON.stringify(normalized);
+  }
+
   // Get all jobs with optional filtering and sorting
   async getAllJobs(filters = {}, sortOrder = 'j.created_at DESC') {
-    let query = `
-      SELECT j.id, j.title, j.description, s.category, j.created_at,
-             j.updated_at, j.status,
-             CASE
-               WHEN u.first_name IS NOT NULL AND u.last_name IS NOT NULL
-               THEN CONCAT(u.first_name, ' ', u.last_name)
-               WHEN u.first_name IS NOT NULL
-               THEN u.first_name
-               WHEN u.last_name IS NOT NULL
-               THEN u.last_name
-               ELSE 'Unknown User'
-             END as provider_name,
-             j.budget
-      FROM jobs j
-      JOIN users u ON j.homeowner_id = u.id
-      JOIN services s ON j.service_id = s.id
-    `;
+    let query = JOB_SELECT_COLUMNS;
 
-    let params = [];
+    const whereClauses = [];
+    const params = [];
     let paramIndex = 1;
-    let hasWhereClause = false;
 
-    // Add status filter if provided
-    if (filters.status) {
-      query += ` WHERE j.status = $${paramIndex}`;
+    // Filter by homeownerId if provided
+    if (filters.homeownerId) {
+      whereClauses.push(`j.homeowner_id = $${paramIndex}`);
+      params.push(filters.homeownerId);
+      paramIndex++;
+    }
+
+    // Status filter:
+    // - status='all' -> no status filter
+    // - explicit status -> filter by that status
+    // - omitted status with homeownerId -> all statuses for that homeowner
+    // - omitted status without homeownerId -> default to open jobs
+    if (filters.status && filters.status !== 'all') {
+      whereClauses.push(`j.status = $${paramIndex}`);
       params.push(filters.status);
       paramIndex++;
-      hasWhereClause = true;
-    } else {
-      // Default to open jobs only if no status filter is specified
-      if (!hasWhereClause) {
-        query += ` WHERE j.status = 'open'`;
-        hasWhereClause = true;
-      }
+    } else if (!filters.status && !filters.homeownerId) {
+      whereClauses.push(`j.status = 'open'`);
     }
 
     // Filter by category
     if (filters.category) {
-      if (!hasWhereClause) {
-        query += ` WHERE s.category ILIKE $${paramIndex}`;
-        hasWhereClause = true;
-      } else {
-        query += ` AND s.category ILIKE $${paramIndex}`;
-      }
+      whereClauses.push(`s.category ILIKE $${paramIndex}`);
       params.push(`%${filters.category}%`);
       paramIndex++;
     }
 
     // Filter by minimum price
-    if (filters.minPrice !== undefined && filters.minPrice !== null) {
-      if (!hasWhereClause) {
-        query += ` WHERE j.budget >= $${paramIndex}`;
-        hasWhereClause = true;
-      } else {
-        query += ` AND j.budget >= $${paramIndex}`;
-      }
+    if (filters.minPrice !== undefined && filters.minPrice !== null && !Number.isNaN(filters.minPrice)) {
+      whereClauses.push(`j.budget >= $${paramIndex}`);
       params.push(filters.minPrice);
       paramIndex++;
     }
 
     // Filter by maximum price
-    if (filters.maxPrice !== undefined && filters.maxPrice !== null) {
-      if (!hasWhereClause) {
-        query += ` WHERE j.budget <= $${paramIndex}`;
-        hasWhereClause = true;
-      } else {
-        query += ` AND j.budget <= $${paramIndex}`;
-      }
+    if (filters.maxPrice !== undefined && filters.maxPrice !== null && !Number.isNaN(filters.maxPrice)) {
+      whereClauses.push(`j.budget <= $${paramIndex}`);
       params.push(filters.maxPrice);
       paramIndex++;
     }
@@ -82,14 +119,13 @@ class Job {
     // Filter by date posted
     if (filters.datePosted) {
       const date = new Date(filters.datePosted);
-      if (!hasWhereClause) {
-        query += ` WHERE DATE(j.created_at) = $${paramIndex}`;
-        hasWhereClause = true;
-      } else {
-        query += ` AND DATE(j.created_at) = $${paramIndex}`;
-      }
+      whereClauses.push(`DATE(j.created_at) = $${paramIndex}`);
       params.push(date.toISOString().split('T')[0]);
       paramIndex++;
+    }
+
+    if (whereClauses.length > 0) {
+      query += ` WHERE ${whereClauses.join(' AND ')}`;
     }
 
     query += ` ORDER BY ${sortOrder}`;
@@ -102,24 +138,11 @@ class Job {
     }
   }
 
-  // Get job by ID
+  // Get job by ID (returns job regardless of status)
   async getJobById(id) {
     const query = `
-      SELECT j.id, j.title, j.description, s.category, j.created_at,
-             j.updated_at, j.status,
-             CASE
-               WHEN u.first_name IS NOT NULL AND u.last_name IS NOT NULL
-               THEN CONCAT(u.first_name, ' ', u.last_name)
-               WHEN u.first_name IS NOT NULL
-               THEN u.first_name
-               WHEN u.last_name IS NOT NULL
-               THEN u.last_name
-               ELSE 'Unknown User'
-             END as provider_name
-      FROM jobs j
-      JOIN users u ON j.homeowner_id = u.id
-      JOIN services s ON j.service_id = s.id
-      WHERE j.id = $1 AND j.status = 'open'
+      ${JOB_SELECT_COLUMNS}
+      WHERE j.id = $1
     `;
 
     try {
@@ -132,49 +155,82 @@ class Job {
 
   // Create a new job
   async createJob(jobData) {
-    const { title, description, serviceId, homeownerId, budget, location } = jobData;
+    const { title, description, budget, location } = jobData;
+    const serviceId = jobData.service_id !== undefined ? jobData.service_id : jobData.serviceId;
+    const homeownerId = jobData.homeowner_id !== undefined ? jobData.homeowner_id : jobData.homeownerId;
+    const serializedLocation = location === undefined ? null : Job.serializeLocation(location);
 
     const query = `
       INSERT INTO jobs (title, description, service_id, homeowner_id, status, budget, location)
       VALUES ($1, $2, $3, $4, 'open', $5, $6)
-      RETURNING id, title, description, created_at, updated_at, budget, location
+      RETURNING id, homeowner_id, service_id, title, description, budget, location, status, created_at, updated_at
     `;
 
     try {
-      const result = await this.db.query(query, [title, description, serviceId, homeownerId, budget, location]);
+      const result = await this.db.query(query, [
+        title,
+        description,
+        serviceId,
+        homeownerId,
+        budget !== undefined ? budget : null,
+        serializedLocation
+      ]);
       return result.rows[0];
     } catch (error) {
       throw new Error(`Error creating job: ${error.message}`);
     }
   }
 
-  // Update a job
-  async updateJob(id, jobData) {
-    const { title, description, serviceId, budget, location } = jobData;
+  // Update an open job
+  async updateJob(id, jobData = {}) {
+    const { title, description, budget, location } = jobData;
+    const serviceId = jobData.service_id !== undefined ? jobData.service_id : jobData.serviceId;
 
-    const query = `
-      UPDATE jobs
-      SET title = $1, description = $2, service_id = $3, updated_at = CURRENT_TIMESTAMP
-    `;
+    const setClauses = [];
+    const params = [];
+    let paramIndex = 1;
 
-    const params = [title, description, serviceId];
-    let paramIndex = 4;
+    if (title !== undefined) {
+      setClauses.push(`title = $${paramIndex}`);
+      params.push(title);
+      paramIndex++;
+    }
 
-    // Add budget if provided
+    if (description !== undefined) {
+      setClauses.push(`description = $${paramIndex}`);
+      params.push(description);
+      paramIndex++;
+    }
+
+    if (serviceId !== undefined) {
+      setClauses.push(`service_id = $${paramIndex}`);
+      params.push(serviceId);
+      paramIndex++;
+    }
+
     if (budget !== undefined) {
-      query += `, budget = $${paramIndex}`;
+      setClauses.push(`budget = $${paramIndex}`);
       params.push(budget);
       paramIndex++;
     }
 
-    // Add location if provided
     if (location !== undefined) {
-      query += `, location = $${paramIndex}`;
-      params.push(location);
+      setClauses.push(`location = $${paramIndex}`);
+      params.push(Job.serializeLocation(location));
       paramIndex++;
     }
 
-    query += ` WHERE id = $${paramIndex} AND status = 'open' RETURNING id, title, description, created_at, updated_at, budget, location`;
+    if (setClauses.length === 0) {
+      throw new Error('At least one field must be provided to update');
+    }
+
+    setClauses.push('updated_at = CURRENT_TIMESTAMP');
+
+    let query = `
+      UPDATE jobs
+      SET ${setClauses.join(', ')}
+    `;
+    query += ` WHERE id = $${paramIndex} AND status = 'open' RETURNING id, homeowner_id, service_id, title, description, budget, location, status, created_at, updated_at`;
 
     params.push(id);
 
@@ -186,17 +242,18 @@ class Job {
     }
   }
 
-  // Delete a job
+  // Soft-cancel an open job
   async deleteJob(id) {
     const query = `
       UPDATE jobs
-      SET status = 'cancelled'
+      SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
       WHERE id = $1 AND status = 'open'
+      RETURNING id, homeowner_id, service_id, title, description, budget, location, status, created_at, updated_at
     `;
 
     try {
-      await this.db.query(query, [id]);
-      return true;
+      const result = await this.db.query(query, [id]);
+      return (result && result.rows && result.rows[0]) || null;
     } catch (error) {
       throw new Error(`Error deleting job: ${error.message}`);
     }

@@ -1,265 +1,270 @@
-// Test for quote submission functionality
+// Hermetic tests for quote submission via real Express routes
 
 jest.mock('../config/database', () => ({
-  query: jest.fn()
+  query: jest.fn(),
+  connect: jest.fn()
 }));
 
+const http = require('http');
+const jwt = require('jsonwebtoken');
 const request = require('supertest');
-const express = require('express');
+const app = require('../server');
 const db = require('../config/database');
-const QuoteController = require('../controllers/quoteController');
 
-describe('Quote Submission API', () => {
-  let app;
-  let quoteController;
+const JWT_SECRET = process.env.JWT_SECRET || 'fairwork_secret_key';
+
+function signToken(payload) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '1h' });
+}
+
+describe('Quote Submission API (POST /api/jobs/:jobId/quotes)', () => {
+  let server;
+  const validJobId = '12345678-1234-1234-1234-123456789012';
+  const validProId = '87654321-4321-4321-4321-210987654321';
+  const validHomeownerId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+
+  const proToken = signToken({ id: validProId, name: 'Verified Pro', email: 'pro@example.com', role: 'pro' });
+  const homeownerToken = signToken({ id: validHomeownerId, name: 'Homeowner', email: 'ho@example.com', role: 'homeowner' });
+
+  beforeAll((done) => {
+    server = http.createServer(app);
+    server.keepAliveTimeout = 0;
+    server.listen(0, '127.0.0.1', done);
+  });
+
+  afterAll((done) => {
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
+    server.close(done);
+  });
 
   beforeEach(() => {
     db.query.mockReset();
-
-    // Create a new express app for each test
-    app = express();
-    app.use(express.json());
-
-    // Initialize the controller with mock database
-    const mockDb = { query: jest.fn() };
-    quoteController = new QuoteController(mockDb);
   });
 
-  describe('POST /api/jobs/:jobId/quotes', () => {
-    const validJobId = '12345678-1234-1234-1234-123456789012';
-    const validProId = '87654321-4321-4321-4321-210987654321';
+  it('should return 401 when unauthenticated', async () => {
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .send({ amount: 150, description: 'Full driveway wash' })
+      .expect(401);
 
-    it('should successfully submit a quote with valid data', async () => {
-      // Mock database responses
-      db.query.mockImplementation((query, params) => {
-        if (query.includes('SELECT j.id')) {
-          // Return an open job
-          return Promise.resolve({
-            rows: [{
-              id: validJobId,
-              title: 'Test Job',
-              description: 'Test Description',
-              status: 'open'
-            }]
-          });
-        } else if (query.includes('SELECT user_id')) {
-          // Return a verified pro profile
-          return Promise.resolve({
-            rows: [{
-              user_id: validProId,
-              business_name: 'Test Pro',
-              verified: true
-            }]
-          });
-        } else if (query.includes('INSERT INTO quotes')) {
-          // Return the created quote
-          return Promise.resolve({
-            rows: [{
-              id: 'quote-123',
-              job_id: validJobId,
-              pro_id: validProId,
-              amount: 100.00,
-              description: 'Test quote description',
-              submitted_at: new Date()
-            }]
-          });
-        }
+    expect(response.body.error).toBe('Access token required');
+  });
+
+  it('should successfully submit a quote for a verified pro on an open job', async () => {
+    db.query.mockImplementation((sql) => {
+      if (sql.includes('FROM jobs j')) {
+        return Promise.resolve({
+          rows: [{
+            id: validJobId,
+            homeowner_id: validHomeownerId,
+            title: 'Driveway Pressure Wash',
+            description: '2-car driveway',
+            status: 'open'
+          }]
+        });
+      }
+      if (sql.includes('FROM pros WHERE user_id')) {
+        return Promise.resolve({
+          rows: [{
+            user_id: validProId,
+            business_name: 'Denton Wash Co',
+            verified: true
+          }]
+        });
+      }
+      if (sql.includes('SELECT id FROM quotes')) {
         return Promise.resolve({ rows: [] });
-      });
-
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: 100.00,
-          description: 'Test quote description'
-        })
-        .expect(201);
-
-      expect(response.body.success).toBe(true);
-      expect(response.body.message).toBe('Quote submitted successfully');
-      expect(response.body.data.amount).toBe(100.00);
-      expect(response.body.data.description).toBe('Test quote description');
+      }
+      if (sql.includes('INSERT INTO quotes')) {
+        return Promise.resolve({
+          rows: [{
+            id: '99999999-9999-9999-9999-999999999999',
+            job_id: validJobId,
+            pro_id: validProId,
+            amount: 150.00,
+            description: 'Full driveway wash with eco-safe soap',
+            status: 'active',
+            submitted_at: new Date().toISOString()
+          }]
+        });
+      }
+      return Promise.resolve({ rows: [] });
     });
 
-    it('should reject quote submission for non-open job', async () => {
-      // Mock database response for a closed job
-      db.query.mockImplementation((query, params) => {
-        if (query.includes('SELECT j.id')) {
-          return Promise.resolve({
-            rows: [{
-              id: validJobId,
-              title: 'Test Job',
-              description: 'Test Description',
-              status: 'closed'
-            }]
-          });
-        }
-        return Promise.resolve({ rows: [] });
-      });
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 150.00,
+        description: 'Full driveway wash with eco-safe soap'
+      })
+      .expect(201);
 
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: 100.00,
-          description: 'Test quote description'
-        })
-        .expect(400);
+    expect(response.body.success).toBe(true);
+    expect(response.body.message).toBe('Quote submitted successfully');
+    expect(response.body.data).toMatchObject({
+      job_id: validJobId,
+      pro_id: validProId,
+      amount: 150.00,
+      status: 'active'
+    });
+  });
 
-      expect(response.body.error).toBe('Invalid job status');
+  it('should reject quote submission for non-open job', async () => {
+    db.query.mockImplementation((sql) => {
+      if (sql.includes('FROM jobs j')) {
+        return Promise.resolve({
+          rows: [{
+            id: validJobId,
+            homeowner_id: validHomeownerId,
+            title: 'Driveway Pressure Wash',
+            status: 'in_progress'
+          }]
+        });
+      }
+      return Promise.resolve({ rows: [] });
     });
 
-    it('should reject quote submission for non-existent job', async () => {
-      // Mock database response for non-existent job
-      db.query.mockImplementation((query, params) => {
-        if (query.includes('SELECT j.id')) {
-          return Promise.resolve({ rows: [] });
-        }
-        return Promise.resolve({ rows: [] });
-      });
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 150.00,
+        description: 'Quote on in_progress job'
+      })
+      .expect(400);
 
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: 100.00,
-          description: 'Test quote description'
-        })
-        .expect(404);
+    expect(response.body.error).toBe('Invalid job status');
+  });
 
-      expect(response.body.error).toBe('Job not found');
+  it('should reject quote submission for non-existent job', async () => {
+    db.query.mockResolvedValueOnce({ rows: [] });
+
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 150.00,
+        description: 'Quote on missing job'
+      })
+      .expect(404);
+
+    expect(response.body.error).toBe('Job not found');
+  });
+
+  it('should reject quote submission for unverified pro', async () => {
+    db.query.mockImplementation((sql) => {
+      if (sql.includes('FROM jobs j')) {
+        return Promise.resolve({
+          rows: [{
+            id: validJobId,
+            homeowner_id: validHomeownerId,
+            title: 'Test Job',
+            status: 'open'
+          }]
+        });
+      }
+      if (sql.includes('FROM pros WHERE user_id')) {
+        return Promise.resolve({
+          rows: [{
+            user_id: validProId,
+            business_name: 'Unverified Pro',
+            verified: false
+          }]
+        });
+      }
+      return Promise.resolve({ rows: [] });
     });
 
-    it('should reject quote submission for unverified pro', async () => {
-      // Mock database responses
-      db.query.mockImplementation((query, params) => {
-        if (query.includes('SELECT j.id')) {
-          return Promise.resolve({
-            rows: [{
-              id: validJobId,
-              title: 'Test Job',
-              description: 'Test Description',
-              status: 'open'
-            }]
-          });
-        } else if (query.includes('SELECT user_id')) {
-          // Return an unverified pro profile
-          return Promise.resolve({
-            rows: [{
-              user_id: validProId,
-              business_name: 'Test Pro',
-              verified: false
-            }]
-          });
-        }
-        return Promise.resolve({ rows: [] });
-      });
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 100.00,
+        description: 'Unverified pro bid'
+      })
+      .expect(403);
 
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: 100.00,
-          description: 'Test quote description'
-        })
-        .expect(403);
+    expect(response.body.error).toBe('Unverified pro');
+  });
 
-      expect(response.body.error).toBe('Unverified pro');
+  it('should reject quote submission with invalid amount', async () => {
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: -100.00,
+        description: 'Negative bid'
+      })
+      .expect(400);
+
+    expect(response.body.error).toBe('Invalid amount');
+  });
+
+  it('should reject quote submission with empty description', async () => {
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 100.00,
+        description: '   '
+      })
+      .expect(400);
+
+    expect(response.body.error).toBe('Invalid description');
+  });
+
+  it('should reject quote submission for non-pro user (homeowner)', async () => {
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${homeownerToken}`)
+      .send({
+        amount: 100.00,
+        description: 'Homeowner trying to bid'
+      })
+      .expect(403);
+
+    expect(response.body.error).toBe('Pro access required');
+  });
+
+  it('should prevent duplicate active quotes for same pro and job', async () => {
+    db.query.mockImplementation((sql) => {
+      if (sql.includes('FROM jobs j')) {
+        return Promise.resolve({
+          rows: [{
+            id: validJobId,
+            homeowner_id: validHomeownerId,
+            title: 'Test Job',
+            status: 'open'
+          }]
+        });
+      }
+      if (sql.includes('FROM pros WHERE user_id')) {
+        return Promise.resolve({
+          rows: [{
+            user_id: validProId,
+            business_name: 'Test Pro',
+            verified: true
+          }]
+        });
+      }
+      if (sql.includes('SELECT id FROM quotes')) {
+        return Promise.resolve({ rows: [{ id: 'existing-quote-id' }] });
+      }
+      return Promise.resolve({ rows: [] });
     });
 
-    it('should reject quote submission with invalid amount', async () => {
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: -100.00,
-          description: 'Test quote description'
-        })
-        .expect(400);
+    const response = await request(server)
+      .post(`/api/jobs/${validJobId}/quotes`)
+      .set('Authorization', `Bearer ${proToken}`)
+      .send({
+        amount: 100.00,
+        description: 'Duplicate bid'
+      })
+      .expect(409);
 
-      expect(response.body.error).toBe('Invalid amount');
-    });
-
-    it('should reject quote submission with invalid description', async () => {
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: 100.00,
-          description: ''
-        })
-        .expect(400);
-
-      expect(response.body.error).toBe('Invalid description');
-    });
-
-    it('should reject quote submission for non-pro user', async () => {
-      // Mock database responses to simulate a homeowner user
-      db.query.mockImplementation((query, params) => {
-        if (query.includes('SELECT j.id')) {
-          return Promise.resolve({
-            rows: [{
-              id: validJobId,
-              title: 'Test Job',
-              description: 'Test Description',
-              status: 'open'
-            }]
-          });
-        }
-        return Promise.resolve({ rows: [] });
-      });
-
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: 100.00,
-          description: 'Test quote description'
-        })
-        .expect(403);
-
-      expect(response.body.error).toBe('Pro access required');
-    });
-
-    it('should prevent duplicate quotes for same pro and job', async () => {
-      // Mock database responses
-      db.query.mockImplementation((query, params) => {
-        if (query.includes('SELECT j.id')) {
-          return Promise.resolve({
-            rows: [{
-              id: validJobId,
-              title: 'Test Job',
-              description: 'Test Description',
-              status: 'open'
-            }]
-          });
-        } else if (query.includes('SELECT user_id')) {
-          // Return a verified pro profile
-          return Promise.resolve({
-            rows: [{
-              user_id: validProId,
-              business_name: 'Test Pro',
-              verified: true
-            }]
-          });
-        } else if (query.includes('SELECT id FROM quotes')) {
-          // Simulate that there's already an active quote for this job/pro
-          return Promise.resolve({ rows: [{ id: 'quote-123' }] });
-        }
-        return Promise.resolve({ rows: [] });
-      });
-
-      const response = await request(app)
-        .post(`/api/jobs/${validJobId}/quotes`)
-        .set('Authorization', 'Bearer test-token')
-        .send({
-          amount: 100.00,
-          description: 'Test quote description'
-        })
-        .expect(409);
-
-      expect(response.body.error).toBe('Duplicate quote');
-    });
+    expect(response.body.error).toBe('Duplicate quote');
   });
 });

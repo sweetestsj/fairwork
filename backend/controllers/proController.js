@@ -1,5 +1,4 @@
 const Pro = require('../models/Pro');
-const { authenticateToken } = require('../middleware/auth');
 
 // Get pro profile endpoint
 const getProProfile = async (req, res) => {
@@ -42,27 +41,37 @@ const updateProProfile = async (req, res) => {
     // The user is already authenticated via middleware
     const userId = req.user.id;
 
-    // Extract fields that can be updated for pro profile
-    const { business_name, license_number, certificate_of_insurance, business_registration, verified, rating, completed_jobs } = req.body;
+    // Extract ONLY allowlisted profile fields; strip/ignore verified, rating, completed_jobs,
+    // certificate_of_insurance, and business_registration
+    const body = req.body || {};
+    const { business_name, license_number } = body;
 
-    // Validate that at least one field is provided for update
-    if (!business_name && !license_number && !certificate_of_insurance && !business_registration &&
-        verified === undefined && rating === undefined && completed_jobs === undefined) {
+    // Validate that at least one allowlisted field is provided for update
+    if (business_name === undefined && license_number === undefined) {
       return res.status(400).json({
-        error: 'At least one profile field must be provided for update'
+        error: 'At least one of business_name or license_number must be provided for update'
       });
     }
 
-    // Prepare profile data
-    const profileData = {
-      business_name,
-      license_number,
-      certificate_of_insurance,
-      business_registration,
-      verified,
-      rating,
-      completed_jobs
-    };
+    if (business_name !== undefined && business_name !== null && typeof business_name !== 'string') {
+      return res.status(400).json({
+        error: 'business_name must be a string'
+      });
+    }
+
+    if (license_number !== undefined && license_number !== null && typeof license_number !== 'string') {
+      return res.status(400).json({
+        error: 'license_number must be a string'
+      });
+    }
+
+    const profileData = {};
+    if (business_name !== undefined) {
+      profileData.business_name = business_name === null ? null : business_name.trim();
+    }
+    if (license_number !== undefined) {
+      profileData.license_number = license_number === null ? null : license_number.trim();
+    }
 
     // Update pro profile in database
     const result = await Pro.upsertProProfile(userId, profileData);
@@ -108,7 +117,14 @@ const uploadCredentials = async (req, res) => {
     const certificateOfInsurance = req.files?.certificate_of_insurance?.[0]?.path || null;
     const businessRegistration = req.files?.business_registration?.[0]?.path || null;
 
-    // Update credentials in database
+    if (!certificateOfInsurance && !businessRegistration) {
+      return res.status(400).json({
+        error: 'No files uploaded',
+        message: 'At least one credential file (certificate_of_insurance or business_registration) is required'
+      });
+    }
+
+    // Upsert credentials in database
     const result = await Pro.updateCredentials(userId, certificateOfInsurance, businessRegistration);
 
     res.status(200).json({
@@ -173,9 +189,20 @@ const getVerificationStatus = async (req, res) => {
 const verifyProCredentials = async (req, res) => {
   try {
     const userId = req.params.userId;
+    let verified = true;
+
+    if (req.body && req.body.verified !== undefined) {
+      if (typeof req.body.verified !== 'boolean') {
+        return res.status(400).json({
+          error: 'Invalid verification status',
+          message: 'verified must be a boolean'
+        });
+      }
+      verified = req.body.verified;
+    }
 
     // Verify the pro credentials in database
-    const result = await Pro.verifyProCredentials(userId);
+    const result = await Pro.verifyProCredentials(userId, verified);
 
     if (!result) {
       return res.status(404).json({
@@ -185,7 +212,9 @@ const verifyProCredentials = async (req, res) => {
     }
 
     res.status(200).json({
-      message: 'Pro credentials verified successfully',
+      message: verified
+        ? 'Pro credentials verified successfully'
+        : 'Pro verification status updated successfully',
       profile: result
     });
   } catch (error) {
