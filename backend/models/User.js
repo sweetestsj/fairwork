@@ -75,7 +75,7 @@ class User {
   static async getUserById(id) {
     try {
       const result = await query(
-        'SELECT id, name, email, role, created_at FROM users WHERE id = $1',
+        'SELECT id, name, email, role, phone, address, created_at FROM users WHERE id = $1',
         [id]
       );
 
@@ -91,7 +91,7 @@ class User {
 
   // Update user profile
   static async updateUser(id, userData) {
-    const { name, email } = userData;
+    const { name, email, phone, address } = userData;
 
     try {
       let queryText = '';
@@ -111,6 +111,18 @@ class User {
         index++;
       }
 
+      if (phone !== undefined) {
+        queryText += `phone = $${index}, `;
+        values.push(phone === null || phone === '' ? null : String(phone).trim());
+        index++;
+      }
+
+      if (address !== undefined) {
+        queryText += `address = $${index}, `;
+        values.push(address === null ? null : typeof address === 'string' ? address : JSON.stringify(address));
+        index++;
+      }
+
       // Remove trailing comma and space
       queryText = queryText.slice(0, -2);
 
@@ -118,7 +130,7 @@ class User {
       values.push(id);
 
       // Construct final query
-      const finalQuery = `UPDATE users SET ${queryText} WHERE id = $${index} RETURNING id, name, email, role, created_at`;
+      const finalQuery = `UPDATE users SET ${queryText} WHERE id = $${index} RETURNING id, name, email, role, phone, address, created_at`;
 
       const result = await query(finalQuery, values);
 
@@ -135,6 +147,33 @@ class User {
 
       throw error;
     }
+  }
+
+  // Change password for authenticated user
+  static async changePassword(id, currentPassword, newPassword) {
+    const userRes = await query(
+      'SELECT id, password_hash FROM users WHERE id = $1',
+      [id]
+    );
+    if (!userRes.rows || userRes.rows.length === 0) {
+      const err = new Error('User not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, userRes.rows[0].password_hash);
+    if (!isMatch) {
+      const err = new Error('Current password is incorrect');
+      err.statusCode = 401;
+      throw err;
+    }
+
+    const hashed = await bcrypt.hash(newPassword, 10);
+    await query(
+      'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+      [hashed, id]
+    );
+    return true;
   }
 
   // Validate user data

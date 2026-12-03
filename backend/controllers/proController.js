@@ -4,7 +4,11 @@ const { isValidUuid } = require('../utils/validation');
 
 // Defense-in-depth strict public allowlist (never leaks credentials or PII)
 function formatPublicPro(row) {
-  return {
+  const rawCats = row.service_categories;
+  const serviceCategories = Array.isArray(rawCats)
+    ? rawCats.filter((v) => typeof v === 'string' && v.trim() !== '').map((v) => v.trim())
+    : [];
+  const formatted = {
     user_id: row.user_id,
     name: row.name ?? 'Unknown Pro',
     business_name: row.business_name ?? null,
@@ -15,6 +19,16 @@ function formatPublicPro(row) {
     review_count: Number(row.review_count ?? 0),
     created_at: row.created_at ?? null
   };
+  if (serviceCategories.length > 0) {
+    formatted.service_categories = serviceCategories;
+  }
+  if (row.bio !== undefined && row.bio !== null && row.bio !== '') {
+    formatted.bio = row.bio;
+  }
+  if (row.service_area !== undefined && row.service_area !== null && row.service_area !== '') {
+    formatted.service_area = row.service_area;
+  }
+  return formatted;
 }
 
 // Get pro profile endpoint
@@ -61,10 +75,16 @@ const updateProProfile = async (req, res) => {
     // Extract ONLY allowlisted profile fields; strip/ignore verified, rating, completed_jobs,
     // certificate_of_insurance, and business_registration
     const body = req.body || {};
-    const { business_name, license_number } = body;
+    const { business_name, license_number, service_categories, bio, service_area } = body;
 
     // Validate that at least one allowlisted field is provided for update
-    if (business_name === undefined && license_number === undefined) {
+    if (
+      business_name === undefined &&
+      license_number === undefined &&
+      service_categories === undefined &&
+      bio === undefined &&
+      service_area === undefined
+    ) {
       return res.status(400).json({
         error: 'At least one of business_name or license_number must be provided for update'
       });
@@ -82,12 +102,41 @@ const updateProProfile = async (req, res) => {
       });
     }
 
+    if (bio !== undefined && bio !== null && typeof bio !== 'string') {
+      return res.status(400).json({
+        error: 'bio must be a string'
+      });
+    }
+
+    if (service_area !== undefined && service_area !== null && typeof service_area !== 'string') {
+      return res.status(400).json({
+        error: 'service_area must be a string'
+      });
+    }
+
+    if (service_categories !== undefined && !Array.isArray(service_categories)) {
+      return res.status(400).json({
+        error: 'service_categories must be an array of strings'
+      });
+    }
+
     const profileData = {};
     if (business_name !== undefined) {
       profileData.business_name = business_name === null ? null : business_name.trim();
     }
     if (license_number !== undefined) {
       profileData.license_number = license_number === null ? null : license_number.trim();
+    }
+    if (bio !== undefined) {
+      profileData.bio = bio === null ? null : bio.trim();
+    }
+    if (service_area !== undefined) {
+      profileData.service_area = service_area === null ? null : service_area.trim();
+    }
+    if (service_categories !== undefined) {
+      profileData.service_categories = service_categories
+        .filter((item) => typeof item === 'string' && item.trim() !== '')
+        .map((item) => item.trim());
     }
 
     // Update pro profile in database

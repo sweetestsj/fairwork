@@ -28,6 +28,9 @@ router.post('/:jobId/quotes', authenticateToken, (req, res) => quoteController.s
 // POST /api/jobs/:id/complete - Complete an in-progress job and compute settlement (owning homeowner only)
 router.post('/:id/complete', authenticateToken, (req, res) => jobController.completeJob(req, res));
 
+// GET /api/jobs/:jobId/review - Get the verified review for a job (if submitted)
+router.get('/:jobId/review', (req, res) => reviewController.getReviewByJobId(req, res));
+
 // POST /api/jobs/:jobId/reviews - Submit a verified review for a completed & paid job (owning homeowner only)
 router.post('/:jobId/reviews', authenticateToken, (req, res) => reviewController.createReview(req, res));
 
