@@ -1,6 +1,7 @@
 import { api } from './httpClient';
 import { jobService } from './jobsApi';
 import { proService } from './prosApi';
+import { quoteService } from './quotesReviewsApi';
 import type {
   ApiItemResponse,
   ApiListResponse,
@@ -63,4 +64,4 @@ export const serviceService = {
   },
 };
 
-export { api, jobService, proService };
+export { api, jobService, proService, quoteService };

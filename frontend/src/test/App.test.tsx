@@ -50,6 +50,12 @@ vi.mock('../services/api', () => ({
     uploadCredentials: vi.fn(),
     getMyQuotes: vi.fn(),
   },
+  quoteService: {
+    getQuotesByJob: vi.fn(),
+    submitQuote: vi.fn(),
+    acceptQuote: vi.fn(),
+    getMyQuotes: vi.fn(),
+  },
 }));
 
 const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true };
@@ -403,5 +409,36 @@ describe('FairWork Frontend (Bidro UI + Denton County Marketplace)', () => {
 
     expect(await screen.findByRole('link', { name: 'Log In' })).toBeInTheDocument();
     expect(localStorage.getItem('token')).toBeNull();
+  });
+
+  it('routes /jobs/:id publicly to JobDetail without requiring authentication', async () => {
+    window.history.pushState({}, '', '/jobs/job-99');
+    vi.mocked(jobService.getJobById).mockResolvedValueOnce({
+      success: true,
+      data: {
+        id: 'job-99',
+        homeowner_id: 'home-1',
+        homeowner_name: 'Alex Homeowner',
+        service_name: 'Pressure Washing',
+        category: 'Exterior Cleaning',
+        title: 'Power wash back patio and walkway',
+        description: 'Concrete patio and front stone path need full wash.',
+        budget: 210,
+        location: { city: 'Denton', zip: '76201' },
+        status: 'open',
+        quote_count: 1,
+        created_at: '2026-11-22T12:00:00.000Z',
+      },
+    });
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Power wash back patio and walkway' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('Denton, TX 76201')).toBeInTheDocument();
+    expect(screen.getByText('$210')).toBeInTheDocument();
+    expect(screen.getByText(/\$0 Lead Fees for Verified DFW Pros/i)).toBeInTheDocument();
+    expect(jobService.getJobById).toHaveBeenCalledWith('job-99');
   });
 });

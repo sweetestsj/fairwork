@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { jobService } from '../services/api';
 import type { ApiErrorResponse, Job, JobStatus, JobsQueryParams } from '../types/api';
+import { toFiniteNumber } from '../utils/apiError';
 import { formatBudget, formatLocation, parseLocationFields } from '../utils/formatLocation';
 import {
   Alert,
@@ -533,14 +534,20 @@ const JobsList = () => {
                           <Badge variant="neutral">
                             {job.service_name || job.category || 'Home Service'}
                           </Badge>
-                          {job.quote_count !== undefined && (
-                            <Badge
-                              variant={job.quote_count > 0 ? 'default' : 'neutral'}
-                              icon={<MessageSquare className="h-3 w-3" />}
-                            >
-                              {job.quote_count} {job.quote_count === 1 ? 'quote' : 'quotes'}
-                            </Badge>
-                          )}
+                          {(() => {
+                            const quoteCount = toFiniteNumber(job.quote_count, Number.NaN);
+                            if (!Number.isFinite(quoteCount) || quoteCount < 0) {
+                              return null;
+                            }
+                            return (
+                              <Badge
+                                variant={quoteCount > 0 ? 'default' : 'neutral'}
+                                icon={<MessageSquare className="h-3 w-3" />}
+                              >
+                                {quoteCount} {quoteCount === 1 ? 'quote' : 'quotes'}
+                              </Badge>
+                            );
+                          })()}
                         </div>
                       </div>
 

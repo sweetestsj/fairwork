@@ -7,6 +7,7 @@ import Home from './components/Home';
 import Dashboard from './components/Dashboard';
 import ServicesList from './components/ServicesList';
 import JobsList from './components/JobsList';
+import JobDetail from './components/JobDetail';
 import LoginForm from './components/LoginForm';
 import RegisterForm from './components/RegisterForm';
 import Profile from './components/Profile';
@@ -51,6 +52,7 @@ function AppShell() {
               </ProtectedRoute>
             }
           />
+          <Route path="/jobs/:id" element={<JobDetail />} />
           <Route path="/login" element={<LoginForm />} />
           <Route path="/register" element={<RegisterForm />} />
           <Route path="/profile" element={<Profile />} />

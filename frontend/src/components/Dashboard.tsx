@@ -26,6 +26,7 @@ import type {
   User,
   VerificationStatus,
 } from '../types/api';
+import { toFiniteNumber } from '../utils/apiError';
 import { formatBudget, formatLocation, parseLocationFields } from '../utils/formatLocation';
 import {
   Alert,
@@ -330,7 +331,7 @@ const HomeownerDashboard = ({ user }: { user: User }) => {
         ) : (
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {jobs.map((job) => {
-              const quoteCount = job.quote_count ?? 0;
+              const quoteCount = Math.max(0, Math.round(toFiniteNumber(job.quote_count, 0)));
               return (
                 <Card key={job.id} hoverable>
                   <CardContent className="p-6">

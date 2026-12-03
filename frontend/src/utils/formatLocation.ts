@@ -114,16 +114,22 @@ export function parseLocationFields(location?: JobLocation | string | null): {
 }
 
 export function formatBudget(budget?: number | string | null): string {
-  if (budget === null || budget === undefined || budget === '') {
+  if (budget === null || budget === undefined) {
+    return 'TBD';
+  }
+  if (typeof budget === 'string' && budget.trim() === '') {
     return 'TBD';
   }
   const numeric = Number(budget);
   if (!Number.isFinite(numeric)) {
     return 'TBD';
   }
+  const normalized = Object.is(numeric, -0) || Math.abs(numeric) < 0.005 ? 0 : numeric;
+  const isWholeDollar = Number.isInteger(Number(normalized.toFixed(2)));
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    maximumFractionDigits: numeric % 1 === 0 ? 0 : 2,
-  }).format(numeric);
+    minimumFractionDigits: isWholeDollar ? 0 : 2,
+    maximumFractionDigits: isWholeDollar ? 0 : 2,
+  }).format(normalized);
 }
