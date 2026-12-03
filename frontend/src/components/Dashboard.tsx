@@ -874,6 +874,66 @@ const ProDashboard = ({ user }: { user: User }) => {
               ))}
             </div>
           )}
+
+          {/* Active Hired Jobs & Settled Payouts */}
+          {(() => {
+            const acceptedQuotes = myQuotes.filter((q) => q.status === 'accepted');
+            if (acceptedQuotes.length === 0) return null;
+            const totalNetCents = acceptedQuotes.reduce(
+              (sum, q) => sum + (q.pro_payout_cents ? Number(q.pro_payout_cents) : 0),
+              0
+            );
+            const totalTipsCents = acceptedQuotes.reduce(
+              (sum, q) => sum + (q.tip_cents ? Number(q.tip_cents) : 0),
+              0
+            );
+            return (
+              <div className="mt-8 space-y-3" data-testid="pro-hired-earnings-section">
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Hired Jobs &amp; Payouts
+                </h2>
+                <Card className="border-trust-200 bg-trust-50/40">
+                  <CardContent className="grid grid-cols-2 gap-3 p-4 text-xs">
+                    <div>
+                      <p className="font-medium text-slate-500">Settled Net Payouts</p>
+                      <p className="mt-0.5 font-display text-lg font-bold text-trust-800">
+                        {`$${(totalNetCents / 100).toFixed(2)}`}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-medium text-slate-500">100% Pro Tips Earned</p>
+                      <p className="mt-0.5 font-display text-lg font-bold text-brand-900">
+                        {`$${(totalTipsCents / 100).toFixed(2)}`}
+                      </p>
+                    </div>
+                  </CardContent>
+                </Card>
+                {acceptedQuotes.map((q) => (
+                  <Card key={`hired-${q.id}`}>
+                    <CardContent className="p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Link
+                          to={`/jobs/${q.job_id}`}
+                          className="font-display text-sm font-semibold text-slate-900 hover:text-brand-800"
+                        >
+                          {q.title || q.job_title || `Job #${q.job_id.slice(0, 8)}`}
+                        </Link>
+                        {q.job_status && <JobStatusBadge status={q.job_status} />}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                        <span>Agreed: {formatBudget(q.amount)}</span>
+                        {q.pro_payout_cents != null && (
+                          <span className="font-semibold text-trust-800">
+                            Net Payout: {`$${(Number(q.pro_payout_cents) / 100).toFixed(2)}`}
+                          </span>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            );
+          })()}
         </section>
       </div>
     </div>

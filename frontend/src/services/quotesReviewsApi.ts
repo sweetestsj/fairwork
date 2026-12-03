@@ -10,6 +10,7 @@ import type {
   ProReviewsResponse,
   Quote,
   QuoteWithPro,
+  Review,
 } from '../types/api';
 
 export const quoteService = {
@@ -38,6 +39,31 @@ export const quoteService = {
     return response.data;
   },
 
+  declineQuote: async (quoteId: string): Promise<ApiItemResponse<Quote>> => {
+    const response = await api.post<ApiItemResponse<Quote>>(
+      `/quotes/${encodeURIComponent(quoteId)}/decline`
+    );
+    return response.data;
+  },
+
+  updateQuote: async (
+    quoteId: string,
+    payload: CreateQuotePayload
+  ): Promise<ApiItemResponse<Quote>> => {
+    const response = await api.put<ApiItemResponse<Quote>>(
+      `/quotes/${encodeURIComponent(quoteId)}`,
+      payload
+    );
+    return response.data;
+  },
+
+  withdrawQuote: async (quoteId: string): Promise<ApiItemResponse<Quote>> => {
+    const response = await api.delete<ApiItemResponse<Quote>>(
+      `/quotes/${encodeURIComponent(quoteId)}`
+    );
+    return response.data;
+  },
+
   getMyQuotes: async (): Promise<ApiListResponse<ProQuoteSummary>> => {
     const response = await api.get<ApiListResponse<ProQuoteSummary>>('/quotes/mine');
     return response.data;
@@ -52,6 +78,13 @@ export const reviewService = {
     const response = await api.post<CreateReviewResponse>(
       `/jobs/${encodeURIComponent(jobId)}/reviews`,
       payload
+    );
+    return response.data;
+  },
+
+  getReviewByJobId: async (jobId: string): Promise<{ success: boolean; data: Review | null }> => {
+    const response = await api.get<{ success: boolean; data: Review | null }>(
+      `/jobs/${encodeURIComponent(jobId)}/review`
     );
     return response.data;
   },
