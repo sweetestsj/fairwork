@@ -25,6 +25,8 @@ case "${AGENT}" in
   *) usage ;;
 esac
 
+resolve_swarm_mode_defaults
+
 PROMPT_FILE="${OPS_AGENTS_DIR}/prompts/${AGENT}.md"
 if [ ! -f "${PROMPT_FILE}" ]; then
   log_msg "ERROR" "Prompt file missing: ${PROMPT_FILE}"
@@ -46,9 +48,11 @@ require_cmd jq
 require_cmd curl
 require_cmd python3
 
-if ! check_ollama_ready; then
-  log_msg "ERROR" "${AGENT}: Ollama is not reachable at ${OLLAMA_BASE_URL}"
-  exit 1
+if [ "${AGENT}" != "tester-y" ]; then
+  if ! check_ollama_ready; then
+    log_msg "ERROR" "${AGENT}: Ollama is not reachable at ${OLLAMA_BASE_URL}"
+    exit 1
+  fi
 fi
 
 LOG_FILE="${FAIRWORK_LOG_DIR}/${AGENT}-$(date -u '+%Y%m%d-%H%M%S').log"
@@ -70,18 +74,38 @@ run_repo_tests() {
   local touches_frontend="$3"
   local out_log="$4"
 
-  local status=0
-  {
-    if [ "${touches_backend}" = "true" ]; then
-      echo "--- Backend: npm ci && npm test ---"
-      (cd "${wt}/backend" && npm ci --no-audit --no-fund && npm test)
+  local be_rc=0
+  local fe_rc=0
+
+  : > "${out_log}"
+
+  if [ "${touches_backend}" = "true" ]; then
+    echo "--- Backend: npm ci && npm test ---" >> "${out_log}"
+    if (cd "${wt}/backend" && npm ci --no-audit --no-fund && npm test) >> "${out_log}" 2>&1; then
+      be_rc=0
+    else
+      be_rc=$?
+      echo "[FAIL] Backend verification exited with code ${be_rc}" >> "${out_log}"
     fi
-    if [ "${touches_frontend}" = "true" ]; then
-      echo "--- Frontend: npm ci && typecheck && test && build ---"
-      (cd "${wt}/frontend" && npm ci --no-audit --no-fund && npm run typecheck && npm test && npm run build)
+  fi
+
+  if [ "${touches_frontend}" = "true" ]; then
+    echo "--- Frontend: npm ci && typecheck && test && build ---" >> "${out_log}"
+    if (cd "${wt}/frontend" && npm ci --no-audit --no-fund && npm run typecheck && npm test && npm run build) >> "${out_log}" 2>&1; then
+      fe_rc=0
+    else
+      fe_rc=$?
+      echo "[FAIL] Frontend verification exited with code ${fe_rc}" >> "${out_log}"
     fi
-  } > "${out_log}" 2>&1 || status=$?
-  return "${status}"
+  fi
+
+  if [ "${be_rc}" -ne 0 ]; then
+    return "${be_rc}"
+  fi
+  if [ "${fe_rc}" -ne 0 ]; then
+    return "${fe_rc}"
+  fi
+  return 0
 }
 
 # Recover orphaned `in-progress` issues that have no matching open PR (prevents queue deadlocks)
@@ -449,6 +473,11 @@ ${SUMMARY}" >/dev/null
       local title="$1"
       local summary="$2"
       local log_path="$3"
+
+      if [ "${TESTER_FILE_BUG_ISSUES}" != "1" ]; then
+        log_msg "WARN" "tester-y: failure detected (${title}; log=${log_path}), auto bug filing disabled (TESTER_FILE_BUG_ISSUES=${TESTER_FILE_BUG_ISSUES}, mode=${SWARM_MODE})"
+        return 0
+      fi
 
       local open_bugs
       open_bugs="$(gh issue list -R "${FAIRWORK_GH_REPO}" --state open --label "bug" --limit 20 --json number --jq 'length' 2>/dev/null || echo 0)"
