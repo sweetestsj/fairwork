@@ -21,6 +21,6 @@ COPY --from=builder /app/frontend/dist ./dist
 # Install serve for serving static SPA files
 RUN npm install -g serve
 
-EXPOSE 3001
+EXPOSE 6565
 
-CMD ["serve", "-s", "dist", "-l", "3001"]
+CMD ["serve", "-s", "dist", "-l", "6565"]

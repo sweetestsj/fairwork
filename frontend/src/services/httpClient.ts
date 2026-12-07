@@ -1,6 +1,16 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api';
+const DEFAULT_BACKEND_PORT = '6566';
+
+function resolveDefaultApiBaseUrl(): string {
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
+    return `${protocol}//${window.location.hostname}:${DEFAULT_BACKEND_PORT}/api`;
+  }
+  return `http://localhost:${DEFAULT_BACKEND_PORT}/api`;
+}
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || resolveDefaultApiBaseUrl();
 
 export const AUTH_UNAUTHORIZED_EVENT = 'fairwork:auth:unauthorized';
 
