@@ -1686,7 +1686,7 @@ function buildFullUrl(config: InternalAxiosRequestConfig): string {
   if (/^https?:\/\//i.test(rawUrl)) {
     return rawUrl;
   }
-  const base = (config.baseURL ?? 'http://localhost:3000/api').replace(/\/+$/, '');
+  const base = (config.baseURL ?? 'http://localhost:6566/api').replace(/\/+$/, '');
   const rel = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
   return `${base}${rel}`;
 }

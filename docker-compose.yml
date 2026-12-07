@@ -17,24 +17,25 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "6567:5432"
 
-  # Backend API
+  # Backend API (default port 6566 = hashCode("fairwork") % 10000 + 1)
   backend:
     build: ./backend
     environment:
       NODE_ENV: development
+      PORT: "6566"
       ENABLE_DEV_TEST_ACCOUNTS: "true"
       DATABASE_URL: postgresql://fairwork_user:fairwork_password@db:5432/fairwork
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "3000:3000"
+      - "6566:6566"
     volumes:
       - ./backend/uploads:/app/backend/uploads
 
-  # Frontend
+  # Frontend (default port 6565 = hashCode("fairwork") % 10000)
   frontend:
     build: ./frontend
     environment:
@@ -42,7 +43,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "3001:3001"
+      - "6565:6565"
 
 volumes:
   postgres_data:
