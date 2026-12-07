@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const DEFAULT_BACKEND_PORT = '6566';
+const DEFAULT_BACKEND_PORT = '8808';
 
 function resolveDefaultApiBaseUrl(): string {
   if (typeof window !== 'undefined' && window.location?.hostname) {

@@ -99,13 +99,13 @@ TESTER_FILE_BUG_ISSUES=0 ./ops/agents/scripts/run-agent.sh tester-y
 
 ## Remote Oversight & Live Staging Access from MacBook Air
 
-`Tester-y` keeps a live Docker Compose staging stack (`:6565` frontend, `:6566` backend, `:6567` Postgres host — derived from 4-digit `hashCode("fairwork") % 10000 = 6565`) running 24/7 on the Mac Mini and automatically rebuilds it whenever `main` updates. To browse it from your MacBook Air:
+`Tester-y` keeps a live Docker Compose staging stack (`:8807` frontend, `:8808` backend, `:8809` Postgres host — derived from browser-safe 4-digit `sha256("fairwork")[:8] % 9000 + 1000 = 8807`) running 24/7 on the Mac Mini and automatically rebuilds it whenever `main` updates. To browse it from your MacBook Air:
 
 ```bash
-# Option A (Direct LAN / Tailscale): open http://<mac-mini-host>:6565 in your browser
+# Option A (Direct LAN / Tailscale): open http://<mac-mini-host>:8807 in your browser
 
-# Option B (SSH tunnel): forward frontend (:6565) and backend (:6566), then open http://localhost:6565
-ssh -N -L 6565:127.0.0.1:6565 -L 6566:127.0.0.1:6566 <mac-mini-host>
+# Option B (SSH tunnel): forward frontend (:8807) and backend (:8808), then open http://localhost:8807
+ssh -N -L 8807:127.0.0.1:8807 -L 8808:127.0.0.1:8808 <mac-mini-host>
 
 # Start or stop the swarm over SSH (add --staging-only to run Tester-y staging only)
 ssh <mac-mini-host> '~/projects/fairwork/ops/agents/scripts/start-swarm.sh'
