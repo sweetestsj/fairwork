@@ -18,8 +18,8 @@ A local-first home-services marketplace for Denton County homeowners and Dallas-
 
 1. Clone the repository
 2. Run `docker-compose up --build` to start all services
-3. The frontend will be available at http://localhost:6565
-4. The backend API will be available at http://localhost:6566
+3. The frontend will be available at http://localhost:8807
+4. The backend API will be available at http://localhost:8808
 
 ## Features
 

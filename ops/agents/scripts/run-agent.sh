@@ -528,7 +528,7 @@ docker compose up --build -d
       log_msg "INFO" "tester-y: origin/main unit/build checks PASSED (${SHORT_SHA})"
     fi
 
-    # Step 2: Maintain always-on local Docker Compose staging stack (:6565 frontend, :6566 backend, :6567 db)
+    # Step 2: Maintain always-on local Docker Compose staging stack (:8807 frontend, :8808 backend, :8809 db)
     if [ "${ENABLE_STAGING_DEPLOY}" = "1" ]; then
       staging_endpoints_ok() {
         curl -fsS --max-time 5 "${STAGING_BACKEND_URL}/health" >/dev/null 2>&1 \

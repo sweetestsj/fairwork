@@ -5,11 +5,11 @@
   "type": "module",
   "description": "Frontend for FairWork marketplace",
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 6565",
-    "start": "vite --host 0.0.0.0 --port 6565",
+    "dev": "vite --host 0.0.0.0 --port 8807",
+    "start": "vite --host 0.0.0.0 --port 8807",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview --host 0.0.0.0 --port 6565",
+    "preview": "vite preview --host 0.0.0.0 --port 8807",
     "test": "vitest run"
   },
   "dependencies": {

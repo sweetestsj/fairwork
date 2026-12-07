@@ -5,17 +5,17 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: true,
-    port: 6565,
+    port: 8807,
     proxy: {
       '/api': {
-        target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:6566',
+        target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:8808',
         changeOrigin: true,
       },
     },
   },
   preview: {
     host: true,
-    port: 6565,
+    port: 8807,
   },
   test: {
     environment: 'jsdom',

@@ -3,7 +3,7 @@ const cors = require('cors');
 require('dotenv').config();
 
 const app = express();
-const PORT = process.env.PORT || 6566;
+const PORT = process.env.PORT || 8808;
 
 // Import database initialization
 const { initializeDatabase } = require('./db/init');

@@ -7,6 +7,6 @@ RUN npm install
 
 COPY . .
 
-EXPOSE 6566
+EXPOSE 8808
 
 CMD ["npm", "start"]

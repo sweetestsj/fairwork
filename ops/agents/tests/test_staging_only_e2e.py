@@ -218,8 +218,8 @@ if [[ "$url" == *":11434"* ]] || [[ "$url" == *"/api/tags"* ]] || [[ "$url" == *
   exit 7
 fi
 
-# Staging endpoints (backend :6566 & frontend :6565)
-if [[ "$url" == *"127.0.0.1:6566"* ]] || [[ "$url" == *"127.0.0.1:6565"* ]]; then
+# Staging endpoints (backend :8808 & frontend :8807)
+if [[ "$url" == *"127.0.0.1:8808"* ]] || [[ "$url" == *"127.0.0.1:8807"* ]]; then
   if [ -f "{self.control_dir}/staging_up" ]; then
     if [[ "$*" == *"-w"* ]]; then
       printf '200'
@@ -337,8 +337,8 @@ FAIRWORK_STATE_DIR="${{FAIRWORK_STATE_DIR:-{self.state_dir}}}"
 SWARM_CYCLE_INTERVAL_SECONDS="${{SWARM_CYCLE_INTERVAL_SECONDS:-1}}"
 SWARM_AGENT_STAGGER_SECONDS="${{SWARM_AGENT_STAGGER_SECONDS:-0}}"
 OLLAMA_HOST="${{OLLAMA_HOST:-127.0.0.1:11434}}"
-STAGING_BACKEND_URL="${{STAGING_BACKEND_URL:-http://127.0.0.1:6566}}"
-STAGING_FRONTEND_URL="${{STAGING_FRONTEND_URL:-http://127.0.0.1:6565}}"
+STAGING_BACKEND_URL="${{STAGING_BACKEND_URL:-http://127.0.0.1:8808}}"
+STAGING_FRONTEND_URL="${{STAGING_FRONTEND_URL:-http://127.0.0.1:8807}}"
 """,
             encoding="utf-8",
         )
@@ -620,7 +620,7 @@ class TestStagingOnlyOpsE2E(unittest.TestCase):
             f"Expected docker compose up --build -d call in {calls}",
         )
         # All 4 live smoke endpoints checked
-        for endpoint in ("/health", "/api/services", "/api/jobs", "127.0.0.1:6565"):
+        for endpoint in ("/health", "/api/services", "/api/jobs", "127.0.0.1:8807"):
             self.assertTrue(
                 any(c.startswith("curl|") and endpoint in c for c in calls),
                 f"Expected smoke check for {endpoint} in calls: {calls}",
